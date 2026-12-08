@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Manifest declares its category and connectivity** for the Home Assistant
+  Marketplace: `categories: ["lighting.lighting_systems"]` and
+  `connectivity: ["bluetooth"]`, so the integration can be found by what it is
+  and by how it connects. Clears the HACS action warning about missing
+  categories.
+- **README:** the HACS badge and the installation steps are marked
+  `ha-marketplace:exclude`, so the Marketplace page (which has its own install
+  button) does not repeat them. GitHub shows the README unchanged.
+
 ## [0.5.1] — 2026-11-26
 
 ### Fixed
