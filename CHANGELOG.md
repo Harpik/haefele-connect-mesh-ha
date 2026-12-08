@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Manifest declares its category and connectivity** for the Home Assistant
+  Marketplace: `categories: ["lighting.lighting_systems"]` and
+  `connectivity: ["bluetooth"]`, so the integration can be found by what it is
+  and by how it connects. Clears the HACS action warning about missing
+  categories.
+- **README:** the HACS badge and the installation steps are marked
+  `ha-marketplace:exclude`, so the Marketplace page (which has its own install
+  button) does not repeat them. GitHub shows the README unchanged.
+- **Listed as "Häfele Connect Mesh Direct (Bluetooth)"** in HACS and the
+  Marketplace (`hacs.json`), to tell it apart from the gateway/cloud-based
+  Häfele integration. The integration's name inside Home Assistant is unchanged.
+- **README:** a My Home Assistant button that opens this repository in HACS
+  (before 2026.11) or the Marketplace (2026.11 and later).
+
 ## [0.5.1] — 2026-11-26
 
 ### Fixed

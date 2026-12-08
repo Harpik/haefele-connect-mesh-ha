@@ -1,9 +1,8 @@
 # Häfele Connect Mesh — Home Assistant Integration
 
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
 [![Tests](https://github.com/Harpik/haefele-connect-mesh-ha/actions/workflows/tests.yml/badge.svg)](https://github.com/Harpik/haefele-connect-mesh-ha/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Donate with PayPal](https://img.shields.io/badge/Donate-PayPal-00457C.svg?logo=paypal)](https://paypal.me/harpik3d)
+[![Donate with PayPal](https://img.shields.io/badge/Donate-PayPal-00457C.svg?logo=paypal)](https://paypal.me/harpik3d) <!-- ha-marketplace:exclude-start -->[![HACS Custom](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)<!-- ha-marketplace:exclude-end -->
 
 Control your **Häfele Connect Mesh** Bluetooth Mesh lights directly from Home Assistant over BLE — **no cloud, no Häfele gateway hardware, no MQTT broker required**.
 
@@ -48,14 +47,19 @@ HA opens **one** GATT connection to a single Häfele node that has the BT Mesh *
 - Häfele Connect Mesh lights provisioned via the Häfele Connect app
 - A `.connect` export file from that app
 
+<!-- ha-marketplace:exclude-start -->
 ## Installation
 
 ### HACS (recommended)
 
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Harpik&repository=haefele-connect-mesh-ha&category=integration)
+
+Or by hand:
+
 1. HACS → **Integrations** → ⋮ → **Custom repositories**
 2. Repository URL: `https://github.com/Harpik/haefele-connect-mesh-ha`
    Category: **Integration**
-3. Install **Häfele Connect Mesh**
+3. Install **Häfele Connect Mesh Direct (Bluetooth)**
 4. Restart Home Assistant
 
 ### Manual
@@ -69,6 +73,7 @@ rm -rf haefele_tmp
 ```
 
 Restart Home Assistant.
+<!-- ha-marketplace:exclude-end -->
 
 ## Setup
 
