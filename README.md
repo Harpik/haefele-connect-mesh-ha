@@ -52,10 +52,14 @@ HA opens **one** GATT connection to a single Häfele node that has the BT Mesh *
 
 ### HACS (recommended)
 
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Harpik&repository=haefele-connect-mesh-ha&category=integration)
+
+Or by hand:
+
 1. HACS → **Integrations** → ⋮ → **Custom repositories**
 2. Repository URL: `https://github.com/Harpik/haefele-connect-mesh-ha`
    Category: **Integration**
-3. Install **Häfele Connect Mesh**
+3. Install **Häfele Connect Mesh Direct (Bluetooth)**
 4. Restart Home Assistant
 
 ### Manual
