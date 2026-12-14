@@ -12,7 +12,7 @@ from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 
 from .const import DOMAIN, LEGACY_SRC_ADDRESSES, SRC_ADDRESS_BASE
-from .coordinator import HaefeleCoordinator
+from .coordinator import HaefeleCoordinator, async_retire_entry_seq
 from .remote import (
     REMOTE_BUS_EVENT,
     RemoteEvent,
@@ -155,3 +155,19 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await coordinator.async_shutdown()
 
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Keep the entry's SEQ counters so re-adding the network can't replay.
+
+    The lamps keep the highest SEQ they accepted per SRC, and a new entry
+    from the same export gets the same SRC. Called after the unload, so
+    the final SEQ save has already happened.
+    """
+    try:
+        await async_retire_entry_seq(hass, entry.data, entry.entry_id)
+    except Exception:
+        _LOGGER.exception(
+            "Could not keep the SEQ counters of the removed entry; if the "
+            "network is added again its lights may ignore it for a while"
+        )

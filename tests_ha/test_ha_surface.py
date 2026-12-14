@@ -206,3 +206,35 @@ def test_position_mode_select():
     assert fourth.current_option == "ha_only"
     assert fourth.extra_state_attributes == {"pending": True, "error": False}
     assert fourth.icon == "mdi:timer-sand"
+
+
+# ---------------------------------------------------------------------------
+# Diagnostics (HACS review #2): must not write into the entry's data
+# ---------------------------------------------------------------------------
+
+def test_diagnostics_redacts_a_copy_and_leaves_the_entry_untouched():
+    import copy
+    from types import MappingProxyType, SimpleNamespace
+
+    from custom_components.haefele_mesh.diagnostics import _redacted_config
+
+    data = {
+        "network_key": "00112233445566778899AABBCCDDEEFF",
+        "app_key": "FFEEDDCCBBAA99887766554433221100",
+        "nodes": [{"name": "Luz", "unicast": 0x002F,
+                   "device_key": "00112233445566778899aabbccddeeff"}],
+        "remotes": [{**REMOTE, "device_key": "ffeeddccbbaa99887766554433221100"}],
+    }
+    before = copy.deepcopy(data)
+    entry = SimpleNamespace(data=MappingProxyType(data))
+
+    out = _redacted_config(entry)
+
+    assert data == before  # nested node / remote dicts included
+    assert out["network_key"] == out["app_key"] == "**REDACTED**"
+    assert out["nodes"][0]["device_key"] == "**REDACTED**"
+    assert out["remotes"][0]["device_key"] == "**REDACTED**"
+    assert out["nodes"][0]["unicast"] == 0x002F
+    # Nothing that was a key survives anywhere in the output.
+    for value in ("00112233445566778899", "ffeeddccbbaa99887766"):
+        assert value not in repr(out).lower()

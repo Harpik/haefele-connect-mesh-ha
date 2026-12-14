@@ -6,6 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Removing and re-adding the integration no longer locks you out of your
+  lights.** A new entry for the same network gets the same source address,
+  but its SEQ counter started again at `0x800000`, below what the lamps had
+  already accepted from that address, so they dropped every command as a
+  replay. The SEQ counters of a removed entry are now kept per network (by
+  Network ID, never the key) in `.storage/haefele_mesh_retired_src`, and a
+  re-added network resumes above them. Its old per-entry SEQ file is deleted
+  once they are kept. Reported in the HACS default-repository review.
+  Entries removed with an earlier release left their SEQ file behind without
+  saying which network it belonged to, so they are not covered by this fix.
+- **Downloading diagnostics no longer changes the stored configuration.**
+  The redaction wrote `**REDACTED**` into the node dictionaries of the config
+  entry itself, so the device keys of the lights were saved that way the next
+  time Home Assistant wrote its config entries. Redaction now works on a copy.
+  Nothing uses those keys today; a Reconfigure with a fresh export restores
+  them. Reported in the HACS default-repository review.
+
 ## [0.5.2] — 2026-12-08
 
 ### Changed
