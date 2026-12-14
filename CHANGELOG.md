@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Network ID, never the key) in `.storage/haefele_mesh_retired_src`, and a
   re-added network resumes above them. Its old per-entry SEQ file is deleted
   once they are kept. Reported in the HACS default-repository review.
+  Entries removed with an earlier release left their SEQ file behind without
+  saying which network it belonged to, so they are not covered by this fix.
 - **Downloading diagnostics no longer changes the stored configuration.**
   The redaction wrote `**REDACTED**` into the node dictionaries of the config
   entry itself, so the device keys of the lights were saved that way the next

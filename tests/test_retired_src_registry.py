@@ -20,6 +20,7 @@ from tests.test_coordinator_seq import NET_KEY_HEX, FakeProxy, FakeStore, _confi
 from custom_components.haefele_mesh import coordinator as coord_mod
 from custom_components.haefele_mesh.const import (
     CONF_SEQ_STORE,
+    SEQ_MAX,
     SEQ_ROTATE_THRESHOLD,
     SEQ_SEED_MIN,
     SEQ_STORE_PER_ENTRY,
@@ -185,3 +186,19 @@ def test_unreadable_registry_does_not_block_setup(monkeypatch):
 def test_nothing_to_keep_writes_nothing():
     _remove("never-started")
     assert REGISTRY_KEY not in FakeStore.data
+
+
+def test_legacy_merge_never_lowers_the_entrys_own_counter():
+    """The shared file can lag behind the entry's own (e.g. a failed mirror)."""
+    FakeStore.data[f"{SEQ_KEY}_legacy"] = {str(SRC): OLD_SEQ}
+    FakeStore.data[SEQ_KEY] = {str(SRC): OLD_SEQ - 1000, "300": 7}
+    asyncio.run(async_retire_entry_seq(object(), _config(), "legacy"))
+    stored = FakeStore.data[REGISTRY_KEY]["networks"][network_registry_key(NET_KEY_HEX)]
+    assert stored == {str(SRC): OLD_SEQ, "300": 7}
+
+
+def test_stored_counters_above_the_24_bit_range_are_clamped():
+    FakeStore.data[f"{SEQ_KEY}_old"] = {str(SRC): SEQ_MAX + 50}
+    _remove("old")
+    stored = FakeStore.data[REGISTRY_KEY]["networks"][network_registry_key(NET_KEY_HEX)]
+    assert stored == {str(SRC): SEQ_MAX}
