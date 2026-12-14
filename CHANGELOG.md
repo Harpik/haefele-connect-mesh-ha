@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.3] — 2026-12-14
+
 ### Fixed
 
 - **Removing and re-adding the integration no longer locks you out of your
@@ -445,6 +447,7 @@ Initial tagged release after the single-proxy refactor
 (`MeshSession` + `MeshProxyConnection` + `HaefeleCoordinator`,
 with the legacy per-node `MeshGattNode` removed).
 
+[0.5.3]: https://github.com/Harpik/haefele-connect-mesh-ha/releases/tag/v0.5.3
 [0.5.2]: https://github.com/Harpik/haefele-connect-mesh-ha/releases/tag/v0.5.2
 [0.5.1]: https://github.com/Harpik/haefele-connect-mesh-ha/releases/tag/v0.5.1
 [0.5.0]: https://github.com/Harpik/haefele-connect-mesh-ha/releases/tag/v0.5.0
