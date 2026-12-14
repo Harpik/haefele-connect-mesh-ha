@@ -57,6 +57,9 @@ class FakeStore:
         FakeStore.data[self.key] = dict(data)
         FakeStore.saves[self.key] = FakeStore.saves.get(self.key, 0) + 1
 
+    async def async_remove(self):
+        FakeStore.data.pop(self.key, None)
+
 
 class FakeDataUpdateCoordinator:
     def __init__(self, hass, logger, name=None, update_interval=None):

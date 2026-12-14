@@ -226,15 +226,11 @@ def _nodes_snapshot(
 
 
 def _redacted_config(entry: ConfigEntry) -> dict[str, Any]:
-    data = dict(entry.data)
-    # Scrub any per-node DevKey hiding inside the node list before the
-    # generic redactor runs.
-    for node in data.get("nodes", []) or []:
-        if isinstance(node, dict):
-            for k in list(node.keys()):
-                if "key" in k.lower():
-                    node[k] = "**REDACTED**"
-    return async_redact_data(data, TO_REDACT)
+    # async_redact_data works on a copy and recurses into the node and
+    # remote lists, so their device_key goes through TO_REDACT too. Never
+    # write into entry.data (or anything nested in it): those are the
+    # entry's own objects and Home Assistant would save the redaction.
+    return async_redact_data(entry.data, TO_REDACT)
 
 
 async def async_get_config_entry_diagnostics(

@@ -55,6 +55,16 @@ class _FakeCoordinator:
         self.shutdown_calls += 1
 
 
+_retire_calls: list[tuple[object, str]] = []
+_retire_error: list[Exception] = []
+
+
+async def _fake_retire(hass, data, entry_id):
+    _retire_calls.append((data, entry_id))
+    if _retire_error:
+        raise _retire_error[0]
+
+
 @pytest.fixture
 def integration(monkeypatch):
     """Load the integration's __init__.py against stubbed HA modules.
@@ -72,6 +82,7 @@ def integration(monkeypatch):
         monkeypatch.setitem(sys.modules, "homeassistant.config_entries", ce)
     coord = types.ModuleType("custom_components.haefele_mesh.coordinator")
     coord.HaefeleCoordinator = _FakeCoordinator
+    coord.async_retire_entry_seq = _fake_retire
     monkeypatch.setitem(sys.modules, "custom_components.haefele_mesh.coordinator", coord)
 
     name = "custom_components.haefele_mesh._setup_entry_under_test"
@@ -83,6 +94,8 @@ def integration(monkeypatch):
     _FakeCoordinator.instances = []
     _FakeCoordinator.fail_setup = None
     _FakeCoordinator.fail_refresh = None
+    _retire_calls.clear()
+    _retire_error.clear()
     return module
 
 
@@ -186,3 +199,16 @@ def test_config_entry_error_from_coordinator_is_not_downgraded(integration):
     with pytest.raises(_ConfigEntryError, match="auth failed"):
         asyncio.run(integration.async_setup_entry(hass, entry))
     assert _FakeCoordinator.instances[0].shutdown_calls == 1
+
+
+def test_removing_the_entry_keeps_its_seq_counters(integration):
+    hass, entry, _forwarded = _hass_and_entry()
+    asyncio.run(integration.async_remove_entry(hass, entry))
+    assert _retire_calls == [(entry.data, "abc")]
+
+
+def test_a_failure_keeping_the_counters_does_not_block_the_removal(integration, caplog):
+    _retire_error.append(OSError("disk full"))
+    hass, entry, _forwarded = _hass_and_entry()
+    asyncio.run(integration.async_remove_entry(hass, entry))  # no raise
+    assert "Could not keep the SEQ counters" in caplog.text

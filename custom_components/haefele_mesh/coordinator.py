@@ -46,6 +46,7 @@ from .const import (
     UNICAST_MAX,
 )
 from .gatt import MeshProxyConnection, MeshSession
+from .mesh_crypto import k3
 from .remote import RemoteDecoder, RemoteEvent
 from .remote_config import HA_ONLY_ADDRESS, OP_MODEL_PUBLICATION_STATUS
 from .remote_configurator import RemoteConfigurator
@@ -54,6 +55,12 @@ _LOGGER = logging.getLogger(__name__)
 
 SEQ_STORAGE_VERSION = 1
 SEQ_STORAGE_KEY = f"{DOMAIN}_seq"
+# SEQ counters of removed config entries, per mesh network (keyed by the
+# Network ID, k3 of the NetKey, which every proxy advertises anyway). A
+# re-added network starts above them instead of from SEQ_SEED_MIN, which
+# the lamps would drop as replays until it passed the old counter.
+SRC_REGISTRY_STORAGE_VERSION = 1
+SRC_REGISTRY_STORAGE_KEY = f"{DOMAIN}_retired_src"
 REMOTE_STORAGE_VERSION = 1
 REMOTE_STORAGE_KEY = f"{DOMAIN}_remote_positions"
 SEQ_STARTUP_JUMP = 200
@@ -124,6 +131,9 @@ class HaefeleCoordinator(DataUpdateCoordinator):
             )
         else:
             self._seq_store = self._legacy_seq_store
+        self._src_registry_store: Store = Store(
+            hass, SRC_REGISTRY_STORAGE_VERSION, SRC_REGISTRY_STORAGE_KEY,
+        )
         # Last SEQ handed out, per SRC.
         self._seq_state: dict[int, int] = {}
         # Persisted ceiling per SRC (>= last SEQ handed out). This is what
@@ -382,6 +392,17 @@ class HaefeleCoordinator(DataUpdateCoordinator):
                     state[int(k)] = min(int(v), SEQ_MAX)
                 except (TypeError, ValueError):
                     continue
+        # Counters left by a removed entry of this same network: resume
+        # above them, and keep them out of SRC rotation.
+        retired = await self._load_retired_counters()
+        raised = [src for src, seq in retired.items() if seq > state.get(src, -1)]
+        for src in raised:
+            state[src] = retired[src]
+        if raised:
+            _LOGGER.info(
+                "Resuming SEQ above a removed entry of this network for SRC %s",
+                ", ".join(f"0x{src:04X}" for src in sorted(raised)),
+            )
         # Whatever is on disk is a ceiling (or, for stores written before
         # block persistence, the exact last SEQ) — either way it is >= the
         # last SEQ actually emitted, so it is safe to resume from.
@@ -394,6 +415,22 @@ class HaefeleCoordinator(DataUpdateCoordinator):
         self._persisted_iv_confirmed = iv is not None and iv_confirmed
         self._persisted_active_src = active
         self._seq_loaded = True
+
+    async def _load_retired_counters(self) -> dict[int, int]:
+        network = network_registry_key(self._config.get("network_key"))
+        if network is None:
+            return {}
+        try:
+            raw = await self._src_registry_store.async_load()
+        except Exception:
+            # Never block setup on it: without it we are where releases
+            # before the registry always were.
+            _LOGGER.warning("Could not read the retired SRC registry", exc_info=True)
+            return {}
+        networks = raw.get("networks") if isinstance(raw, dict) else None
+        if not isinstance(networks, dict):
+            return {}
+        return seq_counters(networks.get(network))
 
     def _store_payload(
         self,
@@ -1204,3 +1241,72 @@ def _polls_ctl(node_cfg: dict) -> bool:
 def _node_id(node_cfg: dict) -> str:
     mac = node_cfg["mac"].replace(":", "").lower()
     return f"haefele_{mac}"
+
+
+# ----------------------------------------------------------------------
+# Retired SRC registry (entries removed from Home Assistant)
+# ----------------------------------------------------------------------
+
+def network_registry_key(network_key_hex: Any) -> str | None:
+    """Registry key of a mesh network: its Network ID, never the key itself."""
+    try:
+        net_key = bytes.fromhex(network_key_hex)
+    except (TypeError, ValueError):
+        return None
+    if len(net_key) != 16:
+        return None
+    return k3(net_key).hex()
+
+
+def seq_counters(raw: Any) -> dict[int, int]:
+    """The per-SRC SEQ counters of a stored payload, without metadata keys."""
+    out: dict[int, int] = {}
+    if not isinstance(raw, dict):
+        return out
+    for k, v in raw.items():
+        try:
+            src, seq = int(k), int(v)
+        except (TypeError, ValueError):
+            continue
+        if 0 < src <= UNICAST_MAX and seq >= 0:
+            out[src] = min(seq, SEQ_MAX)
+    return out
+
+
+async def async_retire_entry_seq(
+    hass: HomeAssistant, entry_data: Any, entry_id: str,
+) -> None:
+    """Keep a removed entry's SEQ counters for its network.
+
+    The lamps remember the highest SEQ they accepted from each SRC. A new
+    entry for the same network gets the same SRC from the same export, so
+    it must resume above these counters, not from SEQ_SEED_MIN.
+    """
+    network = network_registry_key(entry_data.get("network_key"))
+    if network is None:
+        return
+    entry_store = Store(hass, SEQ_STORAGE_VERSION, f"{SEQ_STORAGE_KEY}_{entry_id}")
+    counters = seq_counters(await entry_store.async_load())
+    if entry_data.get(CONF_SEQ_STORE) != SEQ_STORE_PER_ENTRY:
+        # Entries from before per-entry storage may never have written
+        # their own file; the shared one then holds their counters.
+        legacy = Store(hass, SEQ_STORAGE_VERSION, SEQ_STORAGE_KEY)
+        for src, seq in seq_counters(await legacy.async_load()).items():
+            counters[src] = max(seq, counters.get(src, -1))
+    if not counters:
+        return
+    registry = Store(hass, SRC_REGISTRY_STORAGE_VERSION, SRC_REGISTRY_STORAGE_KEY)
+    raw = await registry.async_load()
+    networks = raw.get("networks") if isinstance(raw, dict) else None
+    networks = dict(networks) if isinstance(networks, dict) else {}
+    merged = seq_counters(networks.get(network))
+    for src, seq in counters.items():
+        merged[src] = max(seq, merged.get(src, -1))
+    networks[network] = {str(src): seq for src, seq in sorted(merged.items())}
+    await registry.async_save({"networks": networks})
+    _LOGGER.info(
+        "Kept the SEQ counters of SRC %s for a later entry of this network",
+        ", ".join(f"0x{src:04X}" for src in sorted(counters)),
+    )
+    # Only once the registry holds them: the entry's own file is orphaned.
+    await entry_store.async_remove()
