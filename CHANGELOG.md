@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- The integration is now in the HACS default catalog. The README installs it
+  by searching in HACS / the Marketplace instead of adding a custom
+  repository, and the badge says "HACS Default".
+
 ## [0.5.3] — 2026-12-14
 
 ### Fixed
