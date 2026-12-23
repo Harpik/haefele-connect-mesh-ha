@@ -26,20 +26,20 @@ _REMOTE_TYPE_PREFIXES = (
     "com.haefele.switch",
 )
 
-# What a device type string stands for, first match wins. Same keywords and
-# order as deviceTypeToFunctionalType in the vendor's own Node-RED module
-# (@thingos/node-red-mesh2x 1.1.2, MIT); "lift" and "lock" are broader here
-# on purpose.
+# What a device type string stands for, first match wins. Keywords from
+# deviceTypeToFunctionalType in the vendor's own Node-RED module
+# (@thingos/node-red-mesh2x 1.1.2, MIT). What moves or unlocks something goes
+# first and is matched more broadly than there: a light left out by mistake
+# is an annoyance, a lock taken for a light opens a door.
 _TYPE_KINDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("actuator", ("lift", "lock", ".motor")),
     ("light", (".rgb",)),
     ("light", (
         ".multiwhite", ".mw", ".r1mw", ".lighting.pad.direct",
         ".lighting.pad.indirect", ".leggera", ".zen",
     )),
     ("relay", (".actuator", ".socket", ".relay")),
-    ("actuator", (".motor",)),
     ("light", (".white", ".receiver")),
-    ("actuator", ("lift", "lock")),
     ("control", (".motion.sensor", "switch")),
 )
 

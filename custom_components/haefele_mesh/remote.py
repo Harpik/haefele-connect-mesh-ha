@@ -29,16 +29,22 @@ message of each remote is taken as it comes.
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
 from .const import DOMAIN
 
+_LOGGER = logging.getLogger(__name__)
+
 ELEMENTS_PER_MODULE = 4
 # Fired on the Home Assistant bus for every press; device triggers listen to it.
 REMOTE_BUS_EVENT = f"{DOMAIN}_remote_event"
 DEDUP_WINDOW = 6.0  # seconds; a TID is reused only after 256 presses
+# A copy of a press that took a longer way through the mesh is at most this
+# many sequence numbers behind the newest one.
+LATE_COPY_SLACK = 50
 
 OP_ONOFF_SET = 0x8202
 OP_ONOFF_SET_UNACK = 0x8203
@@ -143,6 +149,8 @@ class RemoteDecoder:
         self._seen: dict[tuple[int, int, int], float] = {}
         # Newest (IV Index, SEQ) heard from each remote, by primary address.
         self._newest: dict[int, tuple[int, int]] = {}
+        # Remotes already reported for sending old numbers.
+        self._reported: set[int] = set()
 
     def owns(self, src: int) -> bool:
         return any(lo <= src < hi for lo, hi, _r in self._ranges)
@@ -157,7 +165,9 @@ class RemoteDecoder:
         else:
             return None
         if seq is not None:
-            if seq <= self._newest.get(lo, (-1, -1)):
+            newest = self._newest.get(lo, (-1, -1))
+            if seq <= newest:
+                self._report_old(lo, seq, newest)
                 return None
             self._newest[lo] = seq
         module, offset = divmod(src - lo, ELEMENTS_PER_MODULE)
@@ -179,6 +189,26 @@ class RemoteDecoder:
         modules = remote.get("modules") or []
         group = modules[module].get("group_address") if module < len(modules) else None
         return RemoteEvent(lo, module, event_type, attributes, group)
+
+
+    def _report_old(
+        self, remote: int, seq: tuple[int, int], newest: tuple[int, int],
+    ) -> None:
+        """Say once that messages of a remote are being ignored.
+
+        It is a recording, or the remote was reset and counts from the start
+        again. Then its buttons do nothing here and the user has to know why.
+        """
+        if remote in self._reported or (
+            seq[0] == newest[0] and newest[1] - seq[1] <= LATE_COPY_SLACK
+        ):
+            return
+        self._reported.add(remote)
+        _LOGGER.warning(
+            "Ignoring messages from remote %04X with old sequence numbers (%d, "
+            "already at %d). If its buttons stopped working here after a reset, "
+            "reload the integration", remote, seq[1], newest[1],
+        )
 
 
 def _event_for(opcode: int, params: bytes, offset: int) -> tuple[str, int, dict] | None:

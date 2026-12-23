@@ -76,11 +76,14 @@ def clock(monkeypatch):
     return clock
 
 
-def make(device_type="tunable_white"):
-    entity = HaefeleLight(Coordinator(), {
+def make(device_type="tunable_white", imported_before_054=False):
+    node = {
         "name": "Lamp", "mac": "AA:BB:CC:DD:EE:01", "unicast": UNICAST,
-        "device_type": device_type,
-    })
+        "device_type": device_type, "type": "com.haefele.something",
+    }
+    if imported_before_054:
+        del node["type"]
+    entity = HaefeleLight(Coordinator(), node)
     entity.written = []
     entity.async_write_ha_state = lambda: entity.written.append(entity.is_on)
     return entity, entity.coordinator.proxy
@@ -151,6 +154,24 @@ def test_just_on_leaves_the_level_to_the_light(clock, device_type):
     entity, proxy = make(device_type)
     run(entity.async_turn_on())
     assert proxy.sent == [("onoff", True)]
+    assert entity.is_on is True
+
+
+@pytest.mark.parametrize(("device_type", "sent"), [
+    ("tunable_white", ("lightness", 13107)),
+    ("dimmable", ("lightness", 13107)),
+    ("rgb", ("hsl", 13107, 0, 0)),
+    ("onoff", ("onoff", True)),  # what it has always sent; there is a notice
+])
+def test_an_entry_imported_earlier_gets_no_plain_on(clock, device_type, sent):
+    """Its kind of light may be that of the second output of a Mesh Box whose
+    first one, the one we reach, is a lock: a level does nothing to a lock,
+    but a plain "on" opens it."""
+    entity, proxy = make(device_type, imported_before_054=True)
+    entity._on_status(OP_LIGHTNESS_STATUS, struct.pack("<H", 13107))
+    entity._on_status(OP_LIGHTNESS_STATUS, struct.pack("<H", 0))
+    run(entity.async_turn_on())
+    assert proxy.sent == [sent]
     assert entity.is_on is True
 
 

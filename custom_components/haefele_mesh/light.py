@@ -363,10 +363,16 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
         if ATTR_HS_COLOR in kwargs and self._capability == CAP_HS:
             self._hs_color = kwargs[ATTR_HS_COLOR]
 
+        just_on = not (
+            {ATTR_BRIGHTNESS, ATTR_COLOR_TEMP_KELVIN, ATTR_HS_COLOR} & kwargs.keys()
+        )
+        # Entries imported before 0.5.4 have no "type", and took the kind of
+        # light from all the outputs of a Mesh Box together. The one we reach
+        # may be a lock: it ignores a level, but "on" would open it.
+        known = "type" in self._node_cfg
+
         try:
-            if self._capability == CAP_ONOFF or not (
-                {ATTR_BRIGHTNESS, ATTR_COLOR_TEMP_KELVIN, ATTR_HS_COLOR} & kwargs.keys()
-            ):
+            if self._capability == CAP_ONOFF or (just_on and known):
                 # Just "on": the light goes back to the level it had, as with
                 # the centre button of a Häfele remote. Reading it back tells
                 # which level that was.

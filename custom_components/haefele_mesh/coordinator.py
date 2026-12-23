@@ -1260,7 +1260,6 @@ class HaefeleCoordinator(DataUpdateCoordinator):
                     node_cfg.get("name", "?"), err,
                 )
 
-
     async def _get_state(self, node_cfg: dict) -> None:
         """Ask a light for the one status that carries all of its state.
 
@@ -1270,6 +1269,11 @@ class HaefeleCoordinator(DataUpdateCoordinator):
         """
         unicast = node_cfg["unicast"]
         device_type = (node_cfg.get("device_type") or "").lower()
+        if "type" not in node_cfg and device_type in ("rgb", "dimmable"):
+            # Imported before 0.5.4: the kind of light comes from all the
+            # outputs of a Mesh Box, and the first one, which is the one that
+            # answers, may know nothing but on/off. Ask that too.
+            await self.proxy.get_onoff(unicast)
         if device_type == "tunable_white":
             await self.proxy.get_ctl(unicast)
         elif device_type == "rgb":

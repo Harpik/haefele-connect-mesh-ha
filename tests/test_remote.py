@@ -13,6 +13,7 @@ from custom_components.haefele_mesh.connect_parser import parse_connect_file
 from custom_components.haefele_mesh.remote import (
     DEDUP_WINDOW,
     EVENT_TYPES,
+    LATE_COPY_SLACK,
     RemoteDecoder,
     module_count,
 )
@@ -298,3 +299,14 @@ def test_each_remote_has_its_own_count():
     ])
     assert d.decode(0x0017, 0x8203, ON, now=0, seq=(1, 9000)) is not None
     assert d.decode(0x0100, 0x8203, ON, now=0, seq=(1, 5)) is not None
+
+
+def test_a_remote_that_counts_from_zero_again_is_reported_once(caplog):
+    # Reset in the app: nothing else would tell why its buttons do nothing.
+    d = _decoder()
+    assert d.decode(0x0017, 0x8203, ON, now=0, seq=(1, 5000)) is not None
+    d.decode(0x0017, 0x8203, ON, now=1, seq=(1, 5000 - LATE_COPY_SLACK))
+    assert caplog.text == ""  # a late copy of a press, nothing to tell
+    for seq in (3, 4, 5):
+        assert d.decode(0x0017, 0x8203, ON, now=60 + seq, seq=(1, seq)) is None
+    assert caplog.text.count("Ignoring messages from remote 0017") == 1

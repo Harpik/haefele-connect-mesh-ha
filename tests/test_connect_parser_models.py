@@ -262,6 +262,9 @@ def _parse(*nodes):
 @pytest.mark.parametrize("output", [
     "com.haefele.pushlock", "com.haefele.pushlock.5s", "com.haefele.tvlift",
     "com.haefele.lift.wardrobe", "com.haefele.motor",
+    # Made up: whatever else the name says, it still opens something.
+    "com.haefele.lock.actuator", "com.haefele.pushlock.relay", "com.haefele.tvlift.receiver",
+    "com.haefele.lock.white",
 ])
 @pytest.mark.parametrize("models", [ONOFF, WHITE])
 def test_a_lock_lift_or_motor_is_never_a_light(output, models):

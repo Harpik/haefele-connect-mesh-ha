@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sent again later was accepted as a new one, and ran the automations
   listening to it. Its sequence number is now checked against the last one
   heard from that remote. The number is kept in memory: after a restart the
-  first press of each remote is taken as it comes.
+  first press of each remote is taken as it comes. A warning in the log says
+  so if a remote that was reset gets ignored; reloading the integration
+  clears it.
 - **The entry's unique ID gave away half of the network key.** It is now the
   Network ID, which every proxy advertises anyway. Existing entries are
   migrated; releases before this one still load them.
@@ -31,11 +33,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   being turned off. States that arrive while a command is on its way or in the
   1.5 s after it are not applied; then the light is asked for its state, which
   also reveals a command that got lost. While a light is fading, the state
-  shown is the one it is going to.
+  shown is the one it is going to (RGB lights do not report it).
 - **Turning a light on without a brightness goes back to the level it had**,
   instead of always 100 %. It sends a plain "on", like the centre button of
   the remote. If an automation or script counted on 100 %, set the brightness
-  in it.
+  in it. Entries created by an earlier version do not know which of their
+  devices take a plain "on" safely, so until a **Reconfigure** they send the
+  last brightness Home Assistant saw.
 - **Brightness and colour changed outside Home Assistant show up on dimmable
   and RGB lights.** They were only asked whether they were on.
 - **Remote triggers keep working in Home Assistant 2027.8**, which removes the

@@ -168,11 +168,12 @@ def _config(**overrides):
         "src_address_base": 0x00C8,
         "nodes": [
             {"name": "TW spot", "mac": "AA:BB:CC:DD:EE:01", "unicast": 0x0017,
-             "groups": [0xC001], "device_type": "tunable_white"},
+             "groups": [0xC001], "device_type": "tunable_white",
+             "type": "com.haefele.led.multiwhite.spot"},
             {"name": "Dim", "mac": "AA:BB:CC:DD:EE:02", "unicast": 0x002F,
-             "groups": [], "device_type": "dimmable"},
+             "groups": [], "device_type": "dimmable", "type": "com.haefele.led.white"},
             {"name": "Relay", "mac": "AA:BB:CC:DD:EE:03", "unicast": 0x003A,
-             "groups": [], "device_type": "onoff"},
+             "groups": [], "device_type": "onoff", "type": "com.haefele.socket"},
         ],
     }
     cfg.update(overrides)
@@ -616,12 +617,28 @@ def test_poll_sends_one_get_per_node_matching_capability():
     # Each light is asked for the status that carries all of its state, so
     # brightness and colour set outside Home Assistant show up too.
     rgb = {"name": "RGB", "mac": "AA:BB:CC:DD:EE:04", "unicast": 0x0040,
-           "groups": [], "device_type": "rgb"}
+           "groups": [], "device_type": "rgb", "type": "com.haefele.led.rgb"}
     c = _coordinator(nodes=[*_config()["nodes"], rgb])
     c.proxy = FakeProxy()
     asyncio.run(c._poll_all_nodes())
     assert c.proxy.calls == [
         ("ctl", 0x0017), ("lightness", 0x002F), ("onoff", 0x003A), ("hsl", 0x0040),
+    ]
+
+
+def test_entries_imported_earlier_are_asked_for_on_off_too():
+    # Their kind of light may be that of another output of the same box, and
+    # then the output that answers knows nothing but on/off.
+    old = [
+        {"name": kind, "mac": f"AA:BB:CC:DD:EE:{i:02X}", "unicast": i, "groups": [],
+         "device_type": kind}
+        for i, kind in enumerate(("tunable_white", "dimmable", "rgb", "onoff"), start=1)
+    ]
+    c = _coordinator(nodes=old)
+    c.proxy = FakeProxy()
+    asyncio.run(c._poll_all_nodes())
+    assert c.proxy.calls == [
+        ("ctl", 1), ("onoff", 2), ("lightness", 2), ("onoff", 3), ("hsl", 3), ("onoff", 4),
     ]
 
 
