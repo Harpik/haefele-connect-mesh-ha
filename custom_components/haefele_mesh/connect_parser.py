@@ -9,6 +9,7 @@ Häfele-specific extensions under tos_* and tos_node/tos_devices per node.
 
 import json
 import logging
+import re
 from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
@@ -177,7 +178,9 @@ def _light_type(
     by_models = detect_device_type_from_models(models)
     by_type = _detect_device_type_from_tos_type(device_type, name)
     if by_models == "onoff":
-        if (
+        # A Mesh Box switches whatever is plugged into it, and its own type
+        # does not say what that is.
+        if "box" not in device_type.lower() and (
             kind in ("light", "relay") or not device_type
             or by_type not in (None, "unknown")
         ):
@@ -199,7 +202,7 @@ def _detect_device_type_from_tos_type(node_type: str, name: str) -> str | None:
         type_lower = node_type.lower()
         if any(type_lower.startswith(p) for p in _REMOTE_TYPE_PREFIXES):
             return None
-        if "tw" in type_lower or "tunable" in type_lower:
+        if re.search(r"\.tw(?![a-z])|tunable", type_lower):  # ".tw.1c", ".tw1c"
             return "tunable_white"
         if "rgb" in type_lower or "hsl" in type_lower or "color" in type_lower:
             return "rgb"

@@ -373,9 +373,9 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
 
         try:
             if self._capability == CAP_ONOFF or (just_on and known):
-                # Just "on": the light goes back to the level it had, as with
-                # the centre button of a Häfele remote. Reading it back tells
-                # which level that was.
+                # Just "on": the light goes back to the level it had (or to
+                # its default, if it has one set), as with the centre button
+                # of a Häfele remote. Reading it back tells which one it is.
                 await self._command(proxy.set_onoff(self._unicast_addr, True))
 
             elif self._capability == CAP_COLOR_TEMP:

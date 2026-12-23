@@ -271,12 +271,13 @@ def test_a_recorded_press_is_ignored_for_good():
     assert d.decode(0x0017, 0x8203, ON, now=90000.0, seq=(1, 101)) is not None
 
 
-def test_a_press_on_any_control_outdates_what_was_recorded_from_the_others():
-    # A position used only for, say, the garage may see no press for weeks.
+def test_controls_may_count_separately():
+    # Elements of a node need not share a counter: a lower number from
+    # another position is a real press, not a recording.
     d = _decoder()
-    assert d.decode(0x0017, 0x8203, ON, now=0, seq=(1, 200)) is not None
-    assert d.decode(0x001F, 0x8203, ON, now=60, seq=(1, 150)) is None
-    assert d.decode(0x001F, 0x8203, ON, now=61, seq=(1, 201)).module == 2
+    assert d.decode(0x0017, 0x8203, ON, now=0, seq=(1, 5000)) is not None
+    assert d.decode(0x001F, 0x8203, ON, now=60, seq=(1, 40)).module == 2
+    assert d.decode(0x001F, 0x8203, ON, now=120, seq=(1, 40)) is None
 
 
 def test_seq_starts_over_with_a_new_iv_index():

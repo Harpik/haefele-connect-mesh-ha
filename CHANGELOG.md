@@ -17,8 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recorded remote presses are ignored.** A press captured over the air and
   sent again later was accepted as a new one, and ran the automations
   listening to it. Its sequence number is now checked against the last one
-  heard from that remote. The number is kept in memory: after a restart the
-  first press of each remote is taken as it comes. A warning in the log says
+  heard from that control. The number is kept in memory: after a restart the
+  first press of each control is taken as it comes. A warning in the log says
   so if a remote that was reset gets ignored; reloading the integration
   clears it.
 - **The entry's unique ID gave away half of the network key.** It is now the
@@ -36,10 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shown is the one it is going to (RGB lights do not report it).
 - **Turning a light on without a brightness goes back to the level it had**,
   instead of always 100 %. It sends a plain "on", like the centre button of
-  the remote. If an automation or script counted on 100 %, set the brightness
-  in it. Entries created by an earlier version do not know which of their
-  devices take a plain "on" safely, so until a **Reconfigure** they send the
-  last brightness Home Assistant saw.
+  the remote, so a light with a default level set goes to that one. If an
+  automation or script counted on 100 %, set the brightness in it. Entries
+  created by an earlier version do not know which of their devices take a
+  plain "on" safely, so until a **Reconfigure** they send the last brightness
+  Home Assistant saw.
 - **Brightness and colour changed outside Home Assistant show up on dimmable
   and RGB lights.** They were only asked whether they were on.
 - **Remote triggers keep working in Home Assistant 2027.8**, which removes the

@@ -112,7 +112,7 @@ def test_dimmable_detected_from_lightness_model():
 
 def test_onoff_detected_from_generic_onoff_model():
     parsed = parse_connect_file(_mk_connect([
-        {"models": [{"modelId": "1000"}], "name": "relay"},
+        {"models": [{"modelId": "1000"}], "name": "relay", "type": "com.haefele.socket"},
     ]))
     assert parsed["nodes"][0]["device_type"] == "onoff"
 
@@ -305,10 +305,26 @@ def test_relays_and_sockets_still_work_as_on_off(node_type):
     assert skipped == []
 
 
-def test_an_on_off_device_nobody_knows_is_left_out():
-    nodes, skipped = _parse(_node(0x01, "com.haefele.door.opener", [[*FOUNDATION, *ONOFF]]))
+@pytest.mark.parametrize("node_type", [
+    "com.haefele.door.opener",
+    "com.haefele.network.thing",  # not "tw"
+    # A box that lists no outputs: something is plugged in, but what?
+    BOX, "com.haefele.meshbox.esp.mw.6c", "com.haefele.meshbox.esp.tw.1c",
+])
+def test_an_on_off_device_nobody_knows_is_left_out(node_type):
+    nodes, skipped = _parse(_node(0x01, node_type, [[*FOUNDATION, *ONOFF]]))
     assert nodes == []
     assert skipped[0]["reason"] == "unknown_on_off"
+
+
+@pytest.mark.parametrize(("node_type", "expected"), [
+    ("com.haefele.meshbox.esp.tw.1c", "tunable_white"),
+    ("com.haefele.meshbox.tw1c", "tunable_white"),
+    ("com.haefele.led.two.channels", "dimmable"),
+])
+def test_tunable_white_by_type_when_the_export_has_no_models(node_type, expected):
+    ((node,), _skipped) = _parse(_node(0x01, node_type, [[]]))
+    assert node["device_type"] == expected
 
 
 @pytest.mark.parametrize(("first", "models", "expected"), [

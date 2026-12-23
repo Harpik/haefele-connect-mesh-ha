@@ -1270,8 +1270,8 @@ class MeshProxyConnection:
             return
         src, dst, opcode, params = result.message
         _LOGGER.debug(
-            "RX src=%04X dst=%04X op=%#06x params=%s",
-            src, dst, opcode, params.hex(),
+            "RX src=%04X dst=%04X op=%#06x params=%s iv/seq=%s",
+            src, dst, opcode, params.hex(), result.seq,
         )
         if self._message_handler is not None:
             try:
