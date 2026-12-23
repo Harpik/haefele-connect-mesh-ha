@@ -18,6 +18,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import struct
+import time
+from collections.abc import Awaitable
 from typing import Any
 
 from homeassistant.components.light import (
@@ -34,11 +36,12 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
+    COMMAND_SETTLE,
     DOMAIN,
     LIGHT_MAX_KELVIN,
     LIGHT_MIN_KELVIN,
 )
-from .coordinator import HaefeleCoordinator, _node_id
+from .coordinator import HaefeleCoordinator, _node_id, light_device_identifier
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -140,10 +143,16 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
             self._attr_max_color_temp_kelvin = LIGHT_MAX_KELVIN
 
         # Local state (seeded optimistically, corrected by status messages).
+        # The brightness is the last one the light had on: it outlives "off".
         self._is_on = False
         self._brightness = 255
         self._color_temp_kelvin = (LIGHT_MIN_KELVIN + LIGHT_MAX_KELVIN) // 2
         self._hs_color: tuple[float, float] = (0.0, 0.0)
+
+        # States are not applied while a command of ours is on its way, nor
+        # until this moment (time.monotonic()) afterwards.
+        self._commands_in_flight = 0
+        self._settled_at = 0.0
 
         # One-shot warning for the unverified RGB path.
         self._rgb_warned = False
@@ -154,7 +163,7 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
         mac_clean = mac.replace(":", "").lower()
         self._attr_unique_id = f"{mac_clean}_light"
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, mac_clean)},
+            identifiers={light_device_identifier(node_cfg)},
             connections={("mac", mac)},
             name=node_cfg["name"],
             manufacturer="Häfele",
@@ -246,6 +255,10 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
     @callback
     def _on_status(self, opcode: int, params: bytes) -> None:
         """Apply a decoded status message from this light's unicast."""
+        if self._commands_in_flight or time.monotonic() < self._settled_at:
+            # Usually the answer to a Get sent before our command, with the
+            # state the light had then. The coordinator will ask it again.
+            return
         try:
             changed = self._apply_status(opcode, params)
         except Exception:
@@ -255,47 +268,61 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
             self.coordinator.availability[self._node_id] = True
             self.async_write_ha_state()
 
+    def _apply_lightness(self, lightness: int) -> None:
+        """Take on/off and brightness from a lightness (0-65535).
+
+        Off keeps the brightness: a colour change that turns the light on
+        again needs the level it had.
+        """
+        self._is_on = lightness > 0
+        if self._is_on:
+            self._brightness = self._lightness_to_brightness(lightness)
+
     def _apply_status(self, opcode: int, params: bytes) -> bool:
-        """Return True if local state changed."""
+        """Return True if local state changed.
+
+        While a light is fading, the OnOff, Level, Lightness and CTL statuses
+        carry the present state followed by the target one and the remaining
+        time. The target is what the light was told to do, so it wins.
+        """
         before = (
             self._is_on, self._brightness, self._color_temp_kelvin, self._hs_color,
         )
 
         if opcode == OP_ONOFF_STATUS:
             if len(params) >= 1:
-                self._is_on = bool(params[0])
+                self._is_on = bool(params[1] if len(params) >= 3 else params[0])
 
         elif opcode == OP_LEVEL_STATUS:
             if len(params) >= 2 and self._capability != CAP_ONOFF:
-                level = struct.unpack_from("<h", params, 0)[0]
-                self._brightness = self._level_to_brightness(level)
-                self._is_on = self._brightness > 0
+                level = struct.unpack_from("<h", params, 2 if len(params) >= 5 else 0)[0]
+                self._apply_lightness(level + 32768)
 
         elif opcode == OP_LIGHTNESS_STATUS:
             if len(params) >= 2 and self._capability != CAP_ONOFF:
-                lightness = struct.unpack_from("<H", params, 0)[0]
-                self._brightness = self._lightness_to_brightness(lightness)
-                self._is_on = lightness > 0
+                self._apply_lightness(
+                    struct.unpack_from("<H", params, 2 if len(params) >= 5 else 0)[0]
+                )
 
         elif opcode == OP_CTL_STATUS:
             if len(params) >= 4 and self._capability == CAP_COLOR_TEMP:
-                lightness, temperature = struct.unpack_from("<HH", params, 0)
-                self._brightness = self._lightness_to_brightness(lightness)
+                lightness, temperature = struct.unpack_from(
+                    "<HH", params, 4 if len(params) >= 9 else 0
+                )
+                self._apply_lightness(lightness)
                 self._color_temp_kelvin = max(
                     LIGHT_MIN_KELVIN, min(LIGHT_MAX_KELVIN, temperature or self._color_temp_kelvin)
                 )
-                self._is_on = lightness > 0
 
         elif opcode == OP_HSL_STATUS:
             # [lightness(2), hue(2), saturation(2), (remaining_time(1))?]
             if len(params) >= 6 and self._capability == CAP_HS:
                 lightness, hue, saturation = struct.unpack_from("<HHH", params, 0)
-                self._brightness = self._lightness_to_brightness(lightness)
+                self._apply_lightness(lightness)
                 self._hs_color = (
                     (hue / 65535.0) * 360.0,
                     (saturation / 65535.0) * 100.0,
                 )
-                self._is_on = lightness > 0
         else:
             return False
 
@@ -307,6 +334,16 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
     # Commands
     # ------------------------------------------------------------------
 
+    async def _command(self, send: Awaitable[None]) -> None:
+        """Send one command and have the light's state read once it settles."""
+        self._commands_in_flight += 1
+        try:
+            await send
+            self._settled_at = time.monotonic() + COMMAND_SETTLE
+        finally:
+            self._commands_in_flight -= 1
+        self.coordinator.read_back(self._unicast)
+
     async def async_turn_on(self, **kwargs: Any) -> None:
         proxy = self.coordinator.proxy
         if proxy is None:
@@ -314,11 +351,8 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
             return
 
         # Brightness bookkeeping (ignored for ONOFF-only devices).
-        if self._capability != CAP_ONOFF:
-            if ATTR_BRIGHTNESS in kwargs:
-                self._brightness = kwargs[ATTR_BRIGHTNESS]
-            elif not self._is_on and (self._brightness or 0) <= 0:
-                self._brightness = 255
+        if self._capability != CAP_ONOFF and ATTR_BRIGHTNESS in kwargs:
+            self._brightness = kwargs[ATTR_BRIGHTNESS]
 
         if ATTR_COLOR_TEMP_KELVIN in kwargs and self._capability == CAP_COLOR_TEMP:
             self._color_temp_kelvin = max(
@@ -330,14 +364,24 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
             self._hs_color = kwargs[ATTR_HS_COLOR]
 
         try:
-            if self._capability == CAP_COLOR_TEMP:
+            if self._capability == CAP_ONOFF or not (
+                {ATTR_BRIGHTNESS, ATTR_COLOR_TEMP_KELVIN, ATTR_HS_COLOR} & kwargs.keys()
+            ):
+                # Just "on": the light goes back to the level it had, as with
+                # the centre button of a Häfele remote. Reading it back tells
+                # which level that was.
+                await self._command(proxy.set_onoff(self._unicast_addr, True))
+
+            elif self._capability == CAP_COLOR_TEMP:
                 lightness = self._brightness_to_lightness(self._brightness)
                 if ATTR_COLOR_TEMP_KELVIN in kwargs:
-                    await proxy.set_ctl(
+                    await self._command(proxy.set_ctl(
                         self._unicast_addr, lightness, self._color_temp_kelvin,
-                    )
+                    ))
                 else:
-                    await proxy.set_lightness(self._unicast_addr, lightness)
+                    await self._command(
+                        proxy.set_lightness(self._unicast_addr, lightness)
+                    )
 
             elif self._capability == CAP_HS:
                 if not self._rgb_warned:
@@ -358,14 +402,13 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
                 lightness = self._brightness_to_lightness(self._brightness)
                 hue_raw = int((self._hs_color[0] / 360.0) * 65535) & 0xFFFF
                 sat_raw = int((self._hs_color[1] / 100.0) * 65535) & 0xFFFF
-                await set_hsl(self._unicast_addr, lightness, hue_raw, sat_raw)
+                await self._command(
+                    set_hsl(self._unicast_addr, lightness, hue_raw, sat_raw)
+                )
 
-            elif self._capability == CAP_BRIGHTNESS:
+            else:  # CAP_BRIGHTNESS
                 lightness = self._brightness_to_lightness(self._brightness)
-                await proxy.set_lightness(self._unicast_addr, lightness)
-
-            else:  # CAP_ONOFF
-                await proxy.set_onoff(self._unicast_addr, True)
+                await self._command(proxy.set_lightness(self._unicast_addr, lightness))
 
             self._is_on = True
             self.async_write_ha_state()
@@ -381,11 +424,11 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
             return
         try:
             if self._capability == CAP_ONOFF:
-                await proxy.set_onoff(self._unicast_addr, False)
+                await self._command(proxy.set_onoff(self._unicast_addr, False))
             else:
                 # Lightness=0 implies OnOff=0 on Light Lightness / CTL /
                 # HSL servers alike — one frame, no race with OnOff.
-                await proxy.set_lightness(self._unicast_addr, 0)
+                await self._command(proxy.set_lightness(self._unicast_addr, 0))
             self._is_on = False
             self.async_write_ha_state()
         except Exception as err:  # noqa: BLE001
@@ -403,22 +446,9 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
         return int(brightness / 255 * 65535)
 
     @staticmethod
-    def _brightness_to_level(brightness: int) -> int:
-        """HA brightness (0-255) → Generic Level (-32768 to 32767)."""
-        return int((brightness / 255) * 65535) - 32768
-
-    @staticmethod
     def _lightness_to_brightness(lightness: int) -> int:
-        """BT Mesh lightness (0-65535) → HA brightness (0-255)."""
-        return max(0, min(255, round(lightness / 65535 * 255)))
-
-    @staticmethod
-    def _level_to_brightness(level: int) -> int:
-        """Generic Level (-32768..32767) → HA brightness (0-255)."""
-        return max(0, min(255, round((level + 32768) / 65535 * 255)))
-
-
-_SHARED_GROUPS = {0xC002, 0xC003, 0xC006, 0xC007, 0xC017, 0xC018}
+        """BT Mesh lightness of a light that is on (1-65535) → HA brightness (1-255)."""
+        return max(1, min(255, round(lightness / 65535 * 255)))
 
 
 def _pretty_model(device_type: str) -> str:

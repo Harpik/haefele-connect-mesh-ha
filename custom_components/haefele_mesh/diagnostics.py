@@ -217,7 +217,10 @@ def _nodes_snapshot(
             "groups": [
                 f"0x{g:04X}" if isinstance(g, int) else g for g in groups
             ],
+            # Vendor types, to tell which product this is. None on entries
+            # imported before 0.5.4, until a Reconfigure.
             "type": node.get("type"),
+            "node_type": node.get("node_type"),
             "is_active_proxy": bool(active_mac_upper and mac == active_mac_upper),
             "bluetooth": _bluetooth_snapshot(hass, mac) if mac else {},
         }

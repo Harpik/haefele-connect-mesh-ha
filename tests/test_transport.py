@@ -357,3 +357,37 @@ def _pecb(session, pdu):
     return aes_ecb(
         session._priv_key, b"\x00" * 5 + struct.pack(">I", 1) + pdu[7:14],
     )[:6]
+
+
+# ---------------------------------------------------------------------------
+# Sequence number of what arrives
+# ---------------------------------------------------------------------------
+
+
+def test_handler_gets_the_iv_index_and_seq_of_the_message():
+    ha, remote = _pair()
+    got = []
+    proxy = MeshProxyConnection(
+        hass=SimpleNamespace(), session=ha, message_handler=lambda *args: got.append(args),
+    )
+    pdu = asyncio.run(remote.build_access_network_pdu(0xC00F, 0x8203, b"\x01\x07"))
+    proxy._handle_network_pdu(pdu)
+    assert got == [(REMOTE, 0x8203, b"\x01\x07", (1, 0x1000))]
+
+
+def test_seq_of_a_segmented_message_is_that_of_its_first_segment():
+    ha, remote = _pair()
+    pdus = asyncio.run(remote.build_devkey_pdus(HA, 0x8019, STATUS))
+    assert len(pdus) == 2
+    first = ha.decode_network_pdu(pdus[1])
+    done = ha.decode_network_pdu(pdus[0])
+    assert (first.message, first.seq) == (None, None)
+    assert done.message is not None
+    assert done.seq == (1, 0x1000)
+
+
+def test_seq_carries_the_iv_index_the_sender_used():
+    ha, remote = _pair()
+    ha.iv_index = 2  # we already moved on; the remote still sends with 1
+    pdu = asyncio.run(remote.build_access_network_pdu(0xC00F, 0x8203, b"\x01\x07"))
+    assert ha.decode_network_pdu(pdu).seq == (1, 0x1000)

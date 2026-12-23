@@ -19,6 +19,12 @@ step: 0x7FFF for up/right, 0x8000/0x8001 for down/left.
 
 Each press arrives twice (the remote retransmits with the same TID), so
 events are de-duplicated on (source, opcode, TID).
+
+A press recorded over the air and sent again later carries an old sequence
+number and is ignored (Mesh Profile 1.0.1 §3.8.8). The newest number is kept
+per remote rather than per element, because a node numbers everything it
+sends with one counter; and only in memory, so after a restart the first
+message of each remote is taken as it comes.
 """
 
 from __future__ import annotations
@@ -135,18 +141,25 @@ class RemoteDecoder:
             if isinstance(unicast, int) and isinstance(elements, int) and elements > 0:
                 self._ranges.append((unicast, unicast + elements, remote))
         self._seen: dict[tuple[int, int, int], float] = {}
+        # Newest (IV Index, SEQ) heard from each remote, by primary address.
+        self._newest: dict[int, tuple[int, int]] = {}
 
     def owns(self, src: int) -> bool:
         return any(lo <= src < hi for lo, hi, _r in self._ranges)
 
     def decode(
         self, src: int, opcode: int, params: bytes, now: float | None = None,
+        seq: tuple[int, int] | None = None,
     ) -> RemoteEvent | None:
         for lo, hi, remote in self._ranges:
             if lo <= src < hi:
                 break
         else:
             return None
+        if seq is not None:
+            if seq <= self._newest.get(lo, (-1, -1)):
+                return None
+            self._newest[lo] = seq
         module, offset = divmod(src - lo, ELEMENTS_PER_MODULE)
         if module >= module_count(remote):
             return None

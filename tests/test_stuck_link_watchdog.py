@@ -132,6 +132,9 @@ class MeshProxy:
     async def get_ctl(self, dst):
         await self._get(dst)
 
+    async def get_lightness(self, dst):
+        await self._get(dst)
+
     async def refresh_filter(self):
         pass
 

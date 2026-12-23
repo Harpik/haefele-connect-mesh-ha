@@ -251,3 +251,50 @@ def test_malformed_device_key_is_dropped():
     node["deviceKey"] = "not-a-key"
     doc["nodes"].append(node)
     assert parse_connect_file(json.dumps(doc))["remotes"][0]["device_key"] == ""
+
+
+# ---------------------------------------------------------------------------
+# Recorded presses (Mesh Profile §3.8.8)
+# ---------------------------------------------------------------------------
+
+ON = bytes.fromhex("01d3")
+
+
+def test_a_recorded_press_is_ignored_for_good():
+    d = _decoder()
+    assert d.decode(0x0017, 0x8203, ON, now=0, seq=(1, 100)) is not None
+    # Same frame, long after the TID could have been reused.
+    for later in (DEDUP_WINDOW + 1, 86400.0):
+        assert d.decode(0x0017, 0x8203, ON, now=later, seq=(1, 100)) is None
+    # The next real press is fine, even with the same TID.
+    assert d.decode(0x0017, 0x8203, ON, now=90000.0, seq=(1, 101)) is not None
+
+
+def test_a_press_on_any_control_outdates_what_was_recorded_from_the_others():
+    # A position used only for, say, the garage may see no press for weeks.
+    d = _decoder()
+    assert d.decode(0x0017, 0x8203, ON, now=0, seq=(1, 200)) is not None
+    assert d.decode(0x001F, 0x8203, ON, now=60, seq=(1, 150)) is None
+    assert d.decode(0x001F, 0x8203, ON, now=61, seq=(1, 201)).module == 2
+
+
+def test_seq_starts_over_with_a_new_iv_index():
+    d = _decoder()
+    assert d.decode(0x0017, 0x8203, ON, now=0, seq=(1, 0xFFFFF0)) is not None
+    assert d.decode(0x0017, 0x8203, ON, now=60, seq=(2, 5)) is not None
+    assert d.decode(0x0017, 0x8203, ON, now=120, seq=(1, 0xFFFFF5)) is None
+
+
+def test_messages_that_are_no_press_count_too():
+    d = _decoder()
+    assert d.decode(0x0017, 0x8204, b"\x01", now=0, seq=(1, 300)) is None  # a status
+    assert d.decode(0x0017, 0x8203, ON, now=1, seq=(1, 299)) is None
+
+
+def test_each_remote_has_its_own_count():
+    d = RemoteDecoder([
+        {"unicast": 0x0017, "elements": 4, "modules": [{}]},
+        {"unicast": 0x0100, "elements": 4, "modules": [{}]},
+    ])
+    assert d.decode(0x0017, 0x8203, ON, now=0, seq=(1, 9000)) is not None
+    assert d.decode(0x0100, 0x8203, ON, now=0, seq=(1, 5)) is not None

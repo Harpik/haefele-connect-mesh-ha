@@ -7,6 +7,8 @@ body:
       value: |
         Thanks for taking the time to report a bug! 🐧
 
+        > ⚠️ **Do not attach your `.connect` file.** It contains the keys of your mesh network: anyone who downloads it can control your lights from Bluetooth range. The diagnostics have what we need, without the keys.
+
         **Before filing, please:**
         - Search existing issues — maybe it's already known.
         - Attach a diagnostics dump: **Settings → Devices & Services → Häfele Connect Mesh → ⋮ → Download diagnostics**. All keys are redacted, so it's safe to share.
@@ -17,7 +19,7 @@ body:
     attributes:
       label: Integration version
       description: From `manifest.json` or HACS.
-      placeholder: "0.3.0"
+      placeholder: "0.5.4"
     validations:
       required: true
 
@@ -101,7 +103,9 @@ body:
     attributes:
       label: Sanity checks
       options:
-        - label: At least one of my lights has the BT Mesh **Proxy feature** enabled (mains-powered, reachable over BLE from HA).
+        - label: I have **not** attached my `.connect` file (it contains the keys of my network).
+          required: true
+        - label: At least one of my mains-powered lights has power and is within Bluetooth range of Home Assistant or an active ESPHome proxy.
           required: true
         - label: I verified the `.connect` file was exported from the Häfele Connect app **after** provisioning the affected light.
           required: true

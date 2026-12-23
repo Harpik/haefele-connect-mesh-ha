@@ -41,6 +41,11 @@ LINK_RECONNECT_BACKOFF_MAX = 900  # seconds
 LINK_FLAP_THRESHOLD = 3
 LINK_FLAP_WINDOW = 1800  # seconds
 
+# Seconds a light gets to settle after a command. A state that arrives before
+# is not applied: it usually answers a Get sent before the command. Then the
+# light is asked for its state once.
+COMMAND_SETTLE = 1.5
+
 # Mesh crypto
 IV_INDEX_DEFAULT = 1
 # Mesh Profile 1.0 §3.10.5: a known IV Index may move forward by at most 42.

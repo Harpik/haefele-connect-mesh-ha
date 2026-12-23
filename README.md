@@ -33,13 +33,13 @@ Home Assistant itself plays the role of a BT Mesh **GATT Proxy client**. It conn
                                               └───────────────────────────┘
 ```
 
-HA opens **one** GATT connection to a single Häfele node that has the BT Mesh **Proxy feature** enabled. The integration locates that node by scanning live BLE advertisements for the Mesh Proxy service UUID (`0x1828`) carrying a Network ID derived from your `.connect` NetKey — it does not rely on stored MAC addresses, so reconnect still works when proxies move, get replaced, or the `.connect` export carries non-MAC identifiers. The connected node forwards every command and status update between HA and the rest of the mesh — so only one proxy-capable node needs to be reachable over BLE, regardless of how many lights are in the network.
+HA opens **one** GATT connection to a single Häfele node that acts as a BT Mesh **proxy**. The integration locates that node by scanning live BLE advertisements for the Mesh Proxy service UUID (`0x1828`) carrying a Network ID derived from your `.connect` NetKey — it does not rely on stored MAC addresses, so reconnect still works when proxies move, get replaced, or the `.connect` export carries non-MAC identifiers. The connected node forwards every command and status update between HA and the rest of the mesh — so only one proxy-capable node needs to be reachable over BLE, regardless of how many lights are in the network.
 
-> ⚠️ **Your network must contain at least one node with the Proxy feature active** (this is the Häfele app default for mains-powered lights). Nodes that only implement the GATT Proxy *service* without the Proxy feature (e.g. some battery-powered spots with it disabled for power reasons) will advertise UUID `0x1828`, accept a GATT connection, but never forward mesh traffic. The integration probes for a real Secure Network Beacon on connect and skips those automatically.
+> ⚠️ **Your network must contain at least one node that acts as a proxy.** Mains-powered Häfele lights do by default; the app has no setting for it. Nodes that only implement the GATT Proxy *service* without the Proxy feature (e.g. some battery-powered spots with it disabled for power reasons) will advertise UUID `0x1828`, accept a GATT connection, but never forward mesh traffic. The integration probes for a real Secure Network Beacon on connect and skips those automatically.
 
 ## Requirements
 
-- Home Assistant **2024.1** or newer
+- Home Assistant **2024.11** or newer
 - A Bluetooth adapter reachable by Home Assistant — either:
   - Local HCI adapter on the HA host (Pi built-in, USB dongle, …), **or**
   - An [ESPHome Bluetooth Proxy](https://esphome.io/components/bluetooth_proxy.html) on the same network
@@ -86,10 +86,12 @@ HA picks the Bluetooth adapter automatically via the core `bluetooth` integratio
 
 ### Exporting the `.connect` file
 
-1. Open the **Häfele Connect** app
-2. **Menu → Settings → Export Configuration**
-3. Share the file to yourself (email, Files app, …) — save it somewhere your HA browser can reach
+1. Open the **Häfele Connect Mesh** app
+2. **Settings → Share → Share network file**
+3. Save the file somewhere your HA browser can reach
 4. In the HA setup form, either upload it directly or open it in a text editor and paste the contents
+
+> 🔑 **The `.connect` file contains the keys of your network.** Whoever has it can control your lights from Bluetooth range. Keep it private, and never attach it to an issue or a forum post: the integration's diagnostics have what is needed, without the keys.
 
 ### Updating after changes in the Häfele app
 
@@ -97,16 +99,25 @@ If you add / rename / remove lights in the Häfele app later, export a new `.con
 
 ## Supported Devices
 
-Tested end-to-end with Häfele Meshbox Tunable White spots. The integration detects four capability tiers from the `.connect` export:
+✅ verified on hardware · 🧪 should work, going by real exports or the vendor's documentation · ⚠️ partly · ❌ not supported
 
-| Capability tier   | Triggers on `tos_node.type` containing | HA surface               | Status       |
-|-------------------|-----------------------------------------|--------------------------|--------------|
-| `tunable_white`   | `tw`, `tunable`                         | brightness + color_temp  | ✅ verified   |
-| `dimmable`        | `dim`, any `com.haefele.driver/led.*`   | brightness               | ⚠️ likely     |
-| `rgb`             | `rgb`, `hsl`, `color`                   | brightness + hs_color    | 🧪 experimental |
-| `onoff`           | `relay`, `onoff`, `switch_out`          | on/off                   | ⚠️ likely     |
+| Device | Article no. | Status |
+|---|---|---|
+| Mesh Box, 1 channel, tunable white | | ✅ |
+| Mesh Box, 1 channel, mono or RGB | e.g. 850.00.959 (RGB) | 🧪 |
+| Mesh Box with several outputs (4 and 6 channels) | 850.00.042, .043, .910, .920, .921 | ⚠️ only the first output for now |
+| Nimbus Q Four, Q Classic, Modul Q, ZEN, OneCable | 833.67.760–764, .773, .996 | 🧪 |
+| Nimbus Lighting Pad Lounge | 833.67.256 | ⚠️ only one of its two lights |
+| 2-channel interface (230 V relay) | 850.00.046 | 🧪 on/off, shown as a light |
+| LEDVANCE SMART+ and JUNG HOME sockets | | 🧪 on/off, shown as a light |
+| Remote Control (6 channels) | 850.00.040 | ✅ [events and modes](#häfele-remotes) |
+| Remote Control Eco | 850.00.950 | 🧪 events, except its fourth scene button |
+| Wall and furniture switches, battery interface, kinetic switches, motion sensors, gateway | 850.00.041, .047, .951–.954 | ❌ no entities (they keep working with your lights) |
+| Electric locks, lifts, motors | | ❌ on purpose, see below |
 
-RGB support uses the standard BT Mesh **Light HSL Set Unacknowledged** opcode (`0x8277`). If your RGB fixture uses a vendor-specific opcode instead, colour changes won't apply — please open an issue with a diagnostics dump and we'll add a per-model override.
+The `.connect` export says what each device is: its Bluetooth Mesh models give the kind of light (tunable white, RGB, dimmable, on/off), and its type tells lights, relays and sockets from the rest. **Locks, lifts and motors also obey on/off, but they are never added**: as a light, "turn on all the lights" would open a door. An on/off device of a type the integration does not know is left out too. The integration's diagnostics list everything that was left out under `skipped`, with the reason; if yours should work, please open an issue with them.
+
+RGB uses the standard BT Mesh **Light HSL** messages, with the same meaning of brightness and colour as the Häfele app. It has not been tried on real hardware yet: if you have an RGB device, please tell us how it goes.
 
 ### Häfele remotes
 
@@ -141,8 +152,7 @@ After a press, the integration reads the state of the lights in the pressed posi
 
 Tests for this part run against the real Home Assistant package in `tests_ha/` (CI job `test-ha`).
 
-Sensors and wall switches are still skipped.
-
+A press that was recorded over the air and is sent again later is ignored, because its sequence number is old. The last number is kept in memory, so this protection starts with the first press after Home Assistant starts.
 
 ## How it works
 
@@ -153,7 +163,9 @@ Sensors and wall switches are still skipped.
 - Commands are built as BT Mesh Network PDUs (encrypted with AES-CCM, obfuscated with AES-ECB) and sent over the Mesh Proxy PDU bearer (spec § 6.6.2).
 - An immediate reconnect is attempted whenever the BLE link drops; a 60 s heartbeat also verifies connectivity as a safety net.
 - An open link is not taken as a working one. Only a light's reply to one of the integration's own state requests proves the link works both ways. A state a light publishes on its own (wall switch, Häfele app) or a remote press only proves the mesh is heard. If no light has replied for 90 s, the heartbeat asks up to three lights for their state. If none answers, the lights go unavailable, the link is dropped and the integration reconnects, trying the other proxies first. The lights come back as soon as one replies. Forced reconnects that keep failing are spaced out up to 15 minutes, and three within 30 minutes raise a persistent notification.
-- Every 15 s the coordinator polls each light with a single Get (CTL for tunable-white lights, On/Off for the rest) so manual changes from the physical remote or the Häfele app are reflected in HA.
+- Every 15 s the coordinator asks each light for the one status that carries all of its state (CTL, HSL, Lightness or On/Off, depending on the light), so changes made with the physical remote or the Häfele app are reflected in HA, brightness and colour included.
+- Commands are not acknowledged by the mesh. 1.5 s after a command the light is asked for its state, once, and until then older states are not applied: an answer that was already on its way would undo the command on screen.
+- Turning a light on without giving a brightness sends a plain "on", like the centre button of the remote: the light goes back to the level it had.
 - Secure Network Beacons from the mesh are parsed live; the IV Index is auto-updated if the mesh advances it.
 
 See [`custom_components/haefele_mesh/gatt.py`](custom_components/haefele_mesh/gatt.py) and [`mesh_crypto.py`](custom_components/haefele_mesh/mesh_crypto.py) for the mesh implementation, and [`connect_parser.py`](custom_components/haefele_mesh/connect_parser.py) for the import format.
@@ -167,11 +179,11 @@ Your `.connect` file only contains remotes/sensors, or the export is from a non-
 HA can't reach any mesh proxy over BLE. Check:
 1. `Settings → System → Hardware → Bluetooth` shows an active adapter or ESPHome proxy.
 2. Move the HA host / proxy closer to one light (≤ 10 m line of sight is a good test).
-3. At least one mains-powered light must have the BT Mesh **Proxy feature** enabled (default in the Häfele app).
+3. At least one mains-powered light must have power: those lights are the mesh proxies. The Häfele app has no setting for this.
 4. Look for `haefele_mesh` entries in `Settings → System → Logs`. Three messages narrow this down:
    - `Home Assistant has no Bluetooth transport that can open connections` — every Bluetooth source HA knows about is advertisement-only (typically a Shelly BLE gateway or a passive ESPHome proxy). Nothing else will work until you add a local adapter or an ESPHome proxy with `active: true`; the lights being visible in the gateway's scan makes no difference.
-   - `No Häfele node advertising our mesh proxy is currently visible` — nothing on your network is broadcasting the Mesh Proxy service (UUID `0x1828`) with a Network ID matching your `.connect`. Likely root cause: every proxy-capable node is out of range, powered off, or has the Proxy feature disabled.
-   - `No Häfele node reachable as a mesh proxy` after one or more discovery hits — a node was found but never emitted a Secure Network Beacon within 5 s of a fresh GATT link, so it's not acting as a functional proxy. Try moving closer or enabling the Proxy feature on a different node.
+   - `No Häfele node advertising our mesh proxy is currently visible` — nothing on your network is broadcasting the Mesh Proxy service (UUID `0x1828`) with a Network ID matching your `.connect`. Likely root cause: every proxy-capable node is out of range or powered off.
+   - `No Häfele node reachable as a mesh proxy` after one or more discovery hits — a node was found but never emitted a Secure Network Beacon within 5 s of a fresh GATT link, so it's not acting as a functional proxy. Try moving closer to another mains-powered light.
 
    The integration **does not depend on stored MAC addresses** to find the proxy: it discovers it live via BLE advertisements keyed on your Network ID, so a stale or non-MAC-shaped address in the `.connect` file is no longer a blocker.
 
@@ -204,7 +216,7 @@ pip install -r requirements_test.txt
 pytest -v tests/
 ```
 
-CI runs `pytest` on Python 3.11, 3.13 and 3.14 (with stubbed HA and the latest test deps), `ruff` and gitleaks, plus [HACS action](https://github.com/hacs/action) and [hassfest](https://developers.home-assistant.io/docs/creating_integration_manifest/#hassfest) on every push.
+CI runs `pytest` on Python 3.12, 3.13 and 3.14 (with stubbed HA and the latest test deps), `ruff` and gitleaks, plus [HACS action](https://github.com/hacs/action) and [hassfest](https://developers.home-assistant.io/docs/creating_integration_manifest/#hassfest) on every push.
 
 ## Roadmap
 
@@ -222,8 +234,10 @@ CI runs `pytest` on Python 3.11, 3.13 and 3.14 (with stubbed HA and the latest t
 
 ### Next up
 
-- [ ] **Status feedback** — parse incoming OnOff / CTL / HSL status messages so `light.is_on` / brightness / color reflect physical-switch changes without polling
-- [ ] **Scene / group pass-through** for Häfele scenes defined in the `.connect` file
+- [ ] **One light per output** on Mesh Boxes with several outputs, and relays and sockets as switches
+- [ ] **Exports made on an iPhone** — they bring an address that is not the Bluetooth MAC and may change
+- [ ] **React at once to any control** (Häfele app, wall switches, sensors), not only to the remote
+- [ ] **Häfele groups and scenes** as entities, and smooth transitions
 - [ ] **Options flow** — tweak heartbeat interval, GATT timeouts, reconnect back-off, etc. without re-adding the integration
 - [ ] **`haefele_mesh.scan_probe` service** — active BLE sonar from Developer Tools without needing the proxy to be connected
 - [ ] **ESPHome Bluetooth Proxy (`active: true`) compatibility audit** — code should already work via `bleak` but wants a documented happy-path + README note

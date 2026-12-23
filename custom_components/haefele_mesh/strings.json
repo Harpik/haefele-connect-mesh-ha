@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Häfele Connect Mesh",
-        "description": "Upload your Häfele `.connect` export file (exported from the Häfele Connect app → Menu → Settings → Export Configuration).\n\nIf file upload is not available on your client, paste the file contents into the text box instead.",
+        "description": "Upload your Häfele `.connect` export file (in the Häfele Connect Mesh app: Settings → Share → Share network file).\n\nIf file upload is not available on your client, paste the file contents into the text box instead.",
         "data": {
           "connect_file_upload": "Upload .connect file",
           "connect_file_text": "…or paste file contents"
@@ -155,6 +155,12 @@
           }
         }
       }
+    }
+  },
+  "issues": {
+    "on_off_devices": {
+      "title": "Check what these Häfele lights are",
+      "description": "{names}: added by an earlier version, which turned everything that can be switched on and off into a light, locks, lifts and motors included. \"Turn on all the lights\" would move them.\n\nExport the network again from the Häfele app and run **Reconfigure** on the Häfele Connect Mesh integration. Whatever is not a light, a relay or a socket is then left out, and this notice goes away."
     }
   }
 }

@@ -30,6 +30,7 @@ from homeassistant.helpers import selector
 from .addressing import pick_initial_src
 from .connect_parser import parse_connect_file
 from .const import CONF_SEQ_STORE, DOMAIN, SEQ_STORE_PER_ENTRY
+from .mesh_crypto import network_id_hex
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ class HaefeleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle Häfele Connect Mesh configuration flow."""
 
     VERSION = 2
+    MINOR_VERSION = 2
 
     def __init__(self) -> None:
         self._parsed_config: dict[str, Any] | None = None
@@ -70,19 +72,25 @@ class HaefeleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     parsed = await self.hass.async_add_executor_job(
                         parse_connect_file, content
                     )
-                    self._parsed_config = parsed
-                    await self.async_set_unique_id(
-                        parsed.get("network_key", "haefele_mesh")[:16]
-                    )
-                    self._abort_if_unique_id_configured()
-                    return await self.async_step_confirm()
-
                 except ValueError as e:
                     _LOGGER.error("Failed to parse .connect file: %s", e)
                     errors["base"] = "invalid_config"
                 except Exception as e:
                     _LOGGER.exception("Unexpected error parsing .connect: %s", e)
                     errors["base"] = "unknown"
+                else:
+                    # Outside the try: aborting is an exception too. The first
+                    # check also finds an entry that has not been migrated yet
+                    # (e.g. a disabled one), whose unique ID is the old one.
+                    self._async_abort_entries_match(
+                        {"network_key": parsed["network_key"]}
+                    )
+                    await self.async_set_unique_id(
+                        network_id_hex(parsed["network_key"])
+                    )
+                    self._abort_if_unique_id_configured()
+                    self._parsed_config = parsed
+                    return await self.async_step_confirm()
 
         schema = vol.Schema(
             {

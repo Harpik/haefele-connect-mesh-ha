@@ -11,7 +11,8 @@ very welcome.
 - **Request features** via the [Feature request form](./.github/ISSUE_TEMPLATE/feature_request.yml).
 - **Add device support.** If you own a Häfele Connect Mesh model that
   isn't well-supported yet (RGB, dimmer-only, LED strip, …), a PR with
-  a tested mapping plus a redacted sample `.connect` node block is
+  a tested mapping plus a sample `.connect` node block **without its
+  `deviceKey`** is
   extremely valuable — see [_Adding a new device type_](#adding-a-new-device-type).
 - **Improve docs** — the README and troubleshooting section welcome
   real-world "what worked / what didn't" notes.
@@ -69,10 +70,12 @@ fork / branch) and pair it against a physical mesh.
 
 ## Adding a new device type
 
-1. Update `connect_parser.py` so the new type is detected from
-   `tos_node.type` or `tos_devices[*].name`. Add the detection pattern
-   to `device_type` (`"rgb"`, `"dimmable"`, `"tunable_white"`, or a
-   new value you introduce).
+1. `connect_parser.py` decides from the export: the Bluetooth Mesh models
+   of the output give the `device_type` (`"rgb"`, `"tunable_white"`,
+   `"dimmable"`, `"onoff"`), and `_TYPE_KINDS` says which vendor types are
+   lights, relays, controls or actuators. Start from the `skipped` list or
+   the `type` / `node_type` of the node in the diagnostics. Anything that
+   moves or unlocks something must stay out of the light platform.
 2. If new opcodes are needed (Light HSL Set, vendor opcodes, …), add
    helpers to `gatt.py` on `MeshProxyConnection`, with a matching
    status-decoding path in `light.py`.

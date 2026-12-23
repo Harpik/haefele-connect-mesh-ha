@@ -22,6 +22,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .addressing import valid_ranges
 from .const import (
+    COMMAND_SETTLE,
     CONF_SEQ_STORE,
     DOMAIN,
     HEARTBEAT_INTERVAL,
@@ -46,7 +47,7 @@ from .const import (
     UNICAST_MAX,
 )
 from .gatt import MeshProxyConnection, MeshSession
-from .mesh_crypto import k3
+from .mesh_crypto import network_id_hex
 from .remote import RemoteDecoder, RemoteEvent
 from .remote_config import HA_ONLY_ADDRESS, OP_MODEL_PUBLICATION_STATUS
 from .remote_configurator import RemoteConfigurator
@@ -183,6 +184,9 @@ class HaefeleCoordinator(DataUpdateCoordinator):
         self._quick_poll_task: asyncio.Task | None = None
         # Groups whose lights a quick poll still has to read (None = all).
         self._quick_poll_groups: set[int | None] = set()
+        # Lights to read again after a command -> time.monotonic() to do it.
+        self._read_back_at: dict[int, float] = {}
+        self._read_back_task: asyncio.Task | None = None
         # One poll at a time on the shared proxy link, periodic or quick.
         self._poll_lock = asyncio.Lock()
         # Per-node availability (True means the mesh is reachable *and* we
@@ -251,7 +255,14 @@ class HaefeleCoordinator(DataUpdateCoordinator):
 
         return _unsub
 
-    def _dispatch_status(self, src_address: int, opcode: int, params: bytes) -> None:
+    def _dispatch_status(
+        self, src_address: int, opcode: int, params: bytes,
+        seq: tuple[int, int] | None = None,
+    ) -> None:
+        # ``seq`` is only checked for remotes, whose presses run automations.
+        # A replayed light state lasts until the next poll, while a light that
+        # was reset and restored in the Häfele app starts again from a low SEQ
+        # and would be ignored.
         if src_address in self._light_unicasts:
             self._note_light_frame(src_address)
         for cb in self._status_handlers.get(src_address, ()):
@@ -263,10 +274,13 @@ class HaefeleCoordinator(DataUpdateCoordinator):
             if opcode == OP_MODEL_PUBLICATION_STATUS:
                 self.remote_config.on_publication_status(src_address, params)
                 return
-            self._dispatch_remote(src_address, opcode, params)
+            self._dispatch_remote(src_address, opcode, params, seq)
 
-    def _dispatch_remote(self, src_address: int, opcode: int, params: bytes) -> None:
-        event = self._remote_decoder.decode(src_address, opcode, params)
+    def _dispatch_remote(
+        self, src_address: int, opcode: int, params: bytes,
+        seq: tuple[int, int] | None,
+    ) -> None:
+        event = self._remote_decoder.decode(src_address, opcode, params, seq=seq)
         if event is None:
             return
         # The remote is awake right after a press: send what is pending.
@@ -349,6 +363,31 @@ class HaefeleCoordinator(DataUpdateCoordinator):
                 continue
             await self._poll_all_nodes(None if None in groups else groups)
 
+    def read_back(self, unicast: int) -> None:
+        """Ask a light for its state once the command just sent has settled.
+
+        Commands are not acknowledged, and the entity ignores the states that
+        arrive meanwhile. A newer command puts the reading off, so dragging a
+        slider ends in a single Get.
+        """
+        self._read_back_at[unicast] = time.monotonic() + COMMAND_SETTLE
+        if self._read_back_task is None or self._read_back_task.done():
+            self._read_back_task = self._spawn_background(
+                self._read_back(), "haefele-read-back",
+            )
+
+    async def _read_back(self) -> None:
+        while self._read_back_at:
+            now = time.monotonic()
+            due = {u for u, at in self._read_back_at.items() if at <= now}
+            if not due:
+                await asyncio.sleep(min(self._read_back_at.values()) - now)
+                continue
+            for unicast in due:
+                del self._read_back_at[unicast]
+            if self.proxy is not None and self.proxy.is_connected:
+                await self._poll_all_nodes(unicasts=due)
+
     # ------------------------------------------------------------------
     # SEQ management
     # ------------------------------------------------------------------
@@ -417,7 +456,7 @@ class HaefeleCoordinator(DataUpdateCoordinator):
         self._seq_loaded = True
 
     async def _load_retired_counters(self) -> dict[int, int]:
-        network = network_registry_key(self._config.get("network_key"))
+        network = network_id_hex(self._config.get("network_key"))
         if network is None:
             return {}
         try:
@@ -718,7 +757,7 @@ class HaefeleCoordinator(DataUpdateCoordinator):
         net_key = self._config["network_key"]
         app_key = self._config["app_key"]
         # Prefer the IV Index we last saw on a Secure Network Beacon; fall
-        # back to whatever the casa-2.connect import recorded. The beacon
+        # back to whatever the .connect import recorded. The beacon
         # parser will correct us live on the first beacon regardless, but
         # starting close to the truth keeps the first second of traffic
         # decryptable (including the Proxy Filter Status, if any firmware
@@ -1192,35 +1231,28 @@ class HaefeleCoordinator(DataUpdateCoordinator):
             except Exception:
                 _LOGGER.exception("State poll loop crashed, continuing")
 
-    async def _poll_all_nodes(self, groups: set[int] | None = None) -> None:
-        """Poll every light, or only those subscribed to one of ``groups``."""
+    async def _poll_all_nodes(
+        self, groups: set[int] | None = None, unicasts: set[int] | None = None,
+    ) -> None:
+        """Poll every light, or only those in one of ``groups`` / ``unicasts``."""
         async with self._poll_lock:
-            await self._poll_nodes_locked(groups)
+            await self._poll_nodes_locked(groups, unicasts)
 
-    async def _poll_nodes_locked(self, groups: set[int] | None) -> None:
-        """Send exactly one state Get per node.
-
-        Every Get costs one SEQ, so we only ask for the status the light
-        entity actually consumes (see light._apply_status):
-
-          * tunable_white -> CTL Get. CTL Status carries present lightness,
-            from which is_on is derived, so an extra OnOff Get would be
-            overwritten anyway.
-          * everything else -> OnOff Get. CTL Status is ignored for these
-            capability tiers, so the old CTL Get was pure SEQ burn.
-        """
+    async def _poll_nodes_locked(
+        self, groups: set[int] | None, unicasts: set[int] | None,
+    ) -> None:
+        """Send exactly one state Get per node (every Get costs one SEQ)."""
         for node_cfg in self._nodes_cfg:
             unicast = node_cfg.get("unicast")
             if not unicast or self.proxy is None:
                 continue
             if groups is not None and not groups & set(node_cfg.get("groups") or []):
                 continue
+            if unicasts is not None and unicast not in unicasts:
+                continue
             try:
                 self._expect_reply(unicast)
-                if _polls_ctl(node_cfg):
-                    await self.proxy.get_ctl(unicast)
-                else:
-                    await self.proxy.get_onoff(unicast)
+                await self._get_state(node_cfg)
                 await asyncio.sleep(STATE_POLL_PER_NODE_GAP)
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug(
@@ -1229,13 +1261,23 @@ class HaefeleCoordinator(DataUpdateCoordinator):
                 )
 
 
-def _polls_ctl(node_cfg: dict) -> bool:
-    """True for nodes whose entity runs in the colour-temperature tier.
+    async def _get_state(self, node_cfg: dict) -> None:
+        """Ask a light for the one status that carries all of its state.
 
-    Mirrors light.resolve_capability ("tunable_white" -> color_temp);
-    kept local because light.py imports this module.
-    """
-    return (node_cfg.get("device_type") or "").lower() == "tunable_white"
+        The CTL, HSL and Lightness statuses include the lightness, and the
+        entity takes on/off from it. The tiers mirror light.resolve_capability
+        (light.py imports this module).
+        """
+        unicast = node_cfg["unicast"]
+        device_type = (node_cfg.get("device_type") or "").lower()
+        if device_type == "tunable_white":
+            await self.proxy.get_ctl(unicast)
+        elif device_type == "rgb":
+            await self.proxy.get_hsl(unicast)
+        elif device_type == "dimmable":
+            await self.proxy.get_lightness(unicast)
+        else:
+            await self.proxy.get_onoff(unicast)
 
 
 def _node_id(node_cfg: dict) -> str:
@@ -1243,20 +1285,14 @@ def _node_id(node_cfg: dict) -> str:
     return f"haefele_{mac}"
 
 
+def light_device_identifier(node_cfg: dict) -> tuple[str, str]:
+    """Device-registry identifier of a light."""
+    return (DOMAIN, node_cfg["mac"].replace(":", "").lower())
+
+
 # ----------------------------------------------------------------------
 # Retired SRC registry (entries removed from Home Assistant)
 # ----------------------------------------------------------------------
-
-def network_registry_key(network_key_hex: Any) -> str | None:
-    """Registry key of a mesh network: its Network ID, never the key itself."""
-    try:
-        net_key = bytes.fromhex(network_key_hex)
-    except (TypeError, ValueError):
-        return None
-    if len(net_key) != 16:
-        return None
-    return k3(net_key).hex()
-
 
 def seq_counters(raw: Any) -> dict[int, int]:
     """The per-SRC SEQ counters of a stored payload, without metadata keys."""
@@ -1282,7 +1318,7 @@ async def async_retire_entry_seq(
     entry for the same network gets the same SRC from the same export, so
     it must resume above these counters, not from SEQ_SEED_MIN.
     """
-    network = network_registry_key(entry_data.get("network_key"))
+    network = network_id_hex(entry_data.get("network_key"))
     if network is None:
         return
     entry_store = Store(hass, SEQ_STORAGE_VERSION, f"{SEQ_STORAGE_KEY}_{entry_id}")

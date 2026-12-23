@@ -1,0 +1,249 @@
+"""The light entity: what a command sends and which states are believed.
+
+Runs against the real Home Assistant package (see conftest.py). The proxy
+and the coordinator are fakes that record what they are asked.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import struct
+
+import pytest
+
+pytest.importorskip("homeassistant.const")
+
+from custom_components.haefele_mesh import light as light_mod
+from custom_components.haefele_mesh.const import COMMAND_SETTLE
+from custom_components.haefele_mesh.light import (
+    OP_CTL_STATUS,
+    OP_HSL_STATUS,
+    OP_LEVEL_STATUS,
+    OP_LIGHTNESS_STATUS,
+    OP_ONOFF_STATUS,
+    HaefeleLight,
+)
+
+UNICAST = 0x003A
+
+
+class Proxy:
+    def __init__(self):
+        self.sent = []
+        self.during = None  # called while a command is on its way
+        self.error = None
+
+    def _sender(name):
+        async def send(self, dst, *args):
+            assert dst == UNICAST
+            if self.during is not None:
+                self.during()
+            if self.error is not None:
+                raise self.error
+            self.sent.append((name, *args))
+        return send
+
+    set_onoff = _sender("onoff")
+    set_lightness = _sender("lightness")
+    set_ctl = _sender("ctl")
+    set_hsl = _sender("hsl")
+
+
+class Coordinator:
+    def __init__(self):
+        self.proxy = Proxy()
+        self.availability = {}
+        self.read_backs = []
+
+    def read_back(self, unicast):
+        self.read_backs.append(unicast)
+
+    def async_add_listener(self, *args):  # pragma: no cover - CoordinatorEntity API
+        return lambda: None
+
+
+class Clock:
+    now = 5000.0
+
+    def monotonic(self):
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    clock = Clock()
+    monkeypatch.setattr(light_mod, "time", clock)
+    return clock
+
+
+def make(device_type="tunable_white"):
+    entity = HaefeleLight(Coordinator(), {
+        "name": "Lamp", "mac": "AA:BB:CC:DD:EE:01", "unicast": UNICAST,
+        "device_type": device_type,
+    })
+    entity.written = []
+    entity.async_write_ha_state = lambda: entity.written.append(entity.is_on)
+    return entity, entity.coordinator.proxy
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def ctl(lightness, kelvin=3000):
+    return struct.pack("<HH", lightness, kelvin)
+
+
+# ---------------------------------------------------------------------------
+# States that arrive around a command
+# ---------------------------------------------------------------------------
+
+
+def test_a_late_answer_does_not_undo_a_command(clock):
+    """Seen at home: 0.4 s after "off" the light was "on" again for a whole
+    poll cycle, because a Get sent before the command was answered after it."""
+    entity, _proxy = make()
+    run(entity.async_turn_on(brightness=255))
+    clock.now += 60
+    run(entity.async_turn_off())
+    clock.now += 0.4
+    entity._on_status(OP_CTL_STATUS, ctl(65535))
+    assert entity.is_on is False
+    # Once settled, the answer to the reading the coordinator does counts.
+    clock.now += COMMAND_SETTLE
+    entity._on_status(OP_CTL_STATUS, ctl(65535))
+    assert entity.is_on is True
+
+
+def test_a_state_that_arrives_while_the_command_is_sent_is_not_applied(clock):
+    entity, proxy = make()
+    entity._on_status(OP_CTL_STATUS, ctl(65535))
+    proxy.during = lambda: entity._on_status(OP_CTL_STATUS, ctl(1000, 5000))
+    run(entity.async_turn_on(brightness=128))
+    assert (entity.is_on, entity.brightness, entity.color_temp_kelvin) == (True, 128, 3000)
+
+
+def test_every_command_asks_for_a_reading(clock):
+    entity, _proxy = make()
+    run(entity.async_turn_on())
+    run(entity.async_turn_on(brightness=10))
+    run(entity.async_turn_off())
+    assert entity.coordinator.read_backs == [UNICAST] * 3
+
+
+def test_a_command_that_fails_does_not_mute_the_light(clock):
+    entity, proxy = make()
+    proxy.error = ConnectionError("No mesh proxy available")
+    run(entity.async_turn_on(brightness=128))
+    assert entity.is_on is False
+    assert entity.coordinator.read_backs == []
+    entity._on_status(OP_CTL_STATUS, ctl(65535))
+    assert (entity.is_on, entity.brightness) == (True, 255)
+
+
+# ---------------------------------------------------------------------------
+# Turning on goes back to the previous brightness
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("device_type", ["tunable_white", "rgb", "dimmable", "onoff"])
+def test_just_on_leaves_the_level_to_the_light(clock, device_type):
+    entity, proxy = make(device_type)
+    run(entity.async_turn_on())
+    assert proxy.sent == [("onoff", True)]
+    assert entity.is_on is True
+
+
+def test_off_and_on_again_keeps_showing_the_last_brightness(clock):
+    entity, _proxy = make()
+    run(entity.async_turn_on(brightness=77))
+    run(entity.async_turn_off())
+    clock.now += 60
+    entity._on_status(OP_CTL_STATUS, ctl(0))  # the poll sees it off
+    assert entity.is_on is False
+    run(entity.async_turn_on())
+    assert entity.brightness == 77
+
+
+def test_a_new_colour_temperature_turns_on_at_the_last_brightness(clock):
+    entity, proxy = make()
+    run(entity.async_turn_on(brightness=51))
+    clock.now += 60
+    entity._on_status(OP_CTL_STATUS, ctl(0))
+    run(entity.async_turn_on(color_temp_kelvin=4000))
+    assert proxy.sent[-1] == ("ctl", 13107, 4000)
+
+
+@pytest.mark.parametrize(("device_type", "kwargs", "sent"), [
+    ("tunable_white", {"brightness": 255}, ("lightness", 65535)),
+    ("tunable_white", {"brightness": 255, "color_temp_kelvin": 2700}, ("ctl", 65535, 2700)),
+    ("dimmable", {"brightness": 51}, ("lightness", 13107)),
+    ("rgb", {"brightness": 255, "hs_color": (0, 100)}, ("hsl", 65535, 0, 65535)),
+    ("rgb", {"hs_color": (0, 100)}, ("hsl", 65535, 0, 65535)),
+])
+def test_a_given_level_or_colour_is_sent_as_such(clock, device_type, kwargs, sent):
+    entity, proxy = make(device_type)
+    run(entity.async_turn_on(**kwargs))
+    assert proxy.sent == [sent]
+
+
+@pytest.mark.parametrize(("device_type", "sent"), [
+    ("tunable_white", ("lightness", 0)), ("rgb", ("lightness", 0)),
+    ("dimmable", ("lightness", 0)), ("onoff", ("onoff", False)),
+])
+def test_off(clock, device_type, sent):
+    entity, proxy = make(device_type)
+    run(entity.async_turn_off())
+    assert proxy.sent == [sent]
+
+
+# ---------------------------------------------------------------------------
+# Reading states
+# ---------------------------------------------------------------------------
+
+
+def test_brightness_changed_outside_reaches_a_dimmable_light(clock):
+    entity, _proxy = make("dimmable")
+    entity._on_status(OP_LIGHTNESS_STATUS, struct.pack("<H", 13107))
+    assert (entity.is_on, entity.brightness) == (True, 51)
+
+
+def test_colour_changed_outside_reaches_an_rgb_light(clock):
+    entity, _proxy = make("rgb")
+    entity._on_status(OP_HSL_STATUS, struct.pack("<HHH", 32768, 21845, 65535))
+    assert (entity.is_on, entity.brightness) == (True, 128)
+    assert entity.hs_color == pytest.approx((120, 100), abs=0.1)
+
+
+@pytest.mark.parametrize(("device_type", "opcode", "fading_off", "fading_up"), [
+    ("tunable_white", OP_CTL_STATUS,
+     struct.pack("<HHHHB", 40000, 3000, 0, 3000, 0x05),
+     struct.pack("<HHHHB", 300, 3000, 13107, 4000, 0x05)),
+    ("dimmable", OP_LIGHTNESS_STATUS,
+     struct.pack("<HHB", 40000, 0, 0x05), struct.pack("<HHB", 300, 13107, 0x05)),
+    ("dimmable", OP_LEVEL_STATUS,
+     struct.pack("<hhB", 7000, -32768, 0x05),
+     struct.pack("<hhB", -32000, 13107 - 32768, 0x05)),
+])
+def test_while_fading_the_target_is_the_state(clock, device_type, opcode, fading_off, fading_up):
+    entity, _proxy = make(device_type)
+    entity._on_status(opcode, fading_up)
+    assert (entity.is_on, entity.brightness) == (True, 51)
+    if device_type == "tunable_white":
+        assert entity.color_temp_kelvin == 4000
+    entity._on_status(opcode, fading_off)
+    assert (entity.is_on, entity.brightness) == (False, 51)
+
+
+def test_on_off_status_while_fading(clock):
+    entity, _proxy = make("onoff")
+    entity._on_status(OP_ONOFF_STATUS, b"\x01")
+    assert entity.is_on is True
+    entity._on_status(OP_ONOFF_STATUS, b"\x01\x00\x05")
+    assert entity.is_on is False
+
+
+def test_the_dimmest_level_is_not_shown_as_zero(clock):
+    entity, _proxy = make("dimmable")
+    entity._on_status(OP_LIGHTNESS_STATUS, struct.pack("<H", 1))
+    assert (entity.is_on, entity.brightness) == (True, 1)

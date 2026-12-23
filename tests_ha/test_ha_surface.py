@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -17,8 +18,11 @@ if not hasattr(ha_const, "MAJOR_VERSION"):
     pytest.skip("real Home Assistant not installed", allow_module_level=True)
 
 
+from homeassistant.helpers import device_registry as dr  # noqa: E402
+
 import custom_components.haefele_mesh as integration  # noqa: E402
-from custom_components.haefele_mesh import device_trigger, event  # noqa: E402
+from custom_components.haefele_mesh import device_trigger, event, light  # noqa: E402
+from custom_components.haefele_mesh.coordinator import light_device_identifier  # noqa: E402
 from custom_components.haefele_mesh.remote import (  # noqa: E402
     EVENT_TYPES,
     REMOTE_BUS_EVENT,
@@ -94,21 +98,28 @@ def test_entity_records_only_its_own_presses():
     assert coord.listeners == []
 
 
-def test_only_remotes_gone_from_the_export_can_be_deleted():
-    coord = FakeCoordinator()
-    hass = SimpleNamespace(data={"haefele_mesh": {"e1": coord}})
-    entry = SimpleNamespace(entry_id="e1")
+def test_only_devices_gone_from_the_export_can_be_deleted():
+    lamp = {"name": "Lamp", "mac": "AA:BB:CC:DD:EE:FF", "unicast": 0x2F}
+    entry = SimpleNamespace(entry_id="e1", data={"nodes": [lamp], "remotes": [REMOTE]})
 
     def device(*identifiers):
         return SimpleNamespace(identifiers=set(identifiers))
 
     def removable(dev):
-        return asyncio.run(integration.async_remove_config_entry_device(hass, entry, dev))
+        return asyncio.run(integration.async_remove_config_entry_device(None, entry, dev))
 
     assert removable(device(("haefele_mesh", "remote_old-uuid"))) is True
     assert removable(device(remote_device_identifier(REMOTE))) is False
-    assert removable(device(("haefele_mesh", "aabbccddeeff"))) is False  # a light
+    # A lamp still there, and a "light" a Reconfigure left out (e.g. a lock).
+    assert removable(device(light_device_identifier(lamp))) is False
+    assert removable(device(("haefele_mesh", "112233445566"))) is True
     assert removable(device(("other", "remote_x"))) is False
+
+
+def test_the_light_entity_uses_the_identifier_that_protects_its_device():
+    lamp = {"name": "Lamp", "mac": "AA:BB:CC:DD:EE:FF", "unicast": 0x2F}
+    entity = light.HaefeleLight(MagicMock(), lamp)
+    assert entity.device_info["identifiers"] == {light_device_identifier(lamp)}
 
 
 # ---------------------------------------------------------------------------
@@ -135,11 +146,11 @@ def test_trigger_matches_what_the_forwarder_fires(monkeypatch):
         async_fire=lambda etype, data: fired.append((etype, data)),
     ))
     registry = SimpleNamespace(
-        async_get_device=lambda identifiers: SimpleNamespace(id="dev1")
-        if identifiers == {remote_device_identifier(REMOTE)} else None,
+        async_get_device_by_identifier=lambda identifier, entry_id: SimpleNamespace(id="dev1")
+        if (identifier, entry_id) == (remote_device_identifier(REMOTE), "e1") else None,
     )
     monkeypatch.setattr(integration.dr, "async_get", lambda hass: registry)
-    forward = integration._remote_bus_forwarder(hass, FakeCoordinator())
+    forward = integration._remote_bus_forwarder(hass, FakeCoordinator(), "e1")
     forward(RemoteEvent(0x0017, 2, "scene_b", {"scene": 4}, 0xC017))
     ((etype, data),) = fired
     assert etype == REMOTE_BUS_EVENT
@@ -162,6 +173,43 @@ def test_trigger_matches_what_the_forwarder_fires(monkeypatch):
     # Every key the trigger filters on is present with the same value.
     for key, value in captured["event_data"].items():
         assert data[key] == value, key
+
+
+def _real_hass(config_dir):
+    """A bare Home Assistant with its real device registry."""
+    from homeassistant import loader
+    from homeassistant.core import HomeAssistant
+    from homeassistant.helpers import frame
+
+    hass = HomeAssistant(str(config_dir))
+    loader.async_setup(hass)
+    frame.async_setup(hass)
+    dr.async_setup(hass)
+    return hass
+
+
+def test_a_press_uses_no_deprecated_device_lookup(tmp_path, caplog):
+    # device_registry.async_get_device stops working in Home Assistant 2027.8.
+    async def run():
+        hass = _real_hass(tmp_path)
+        await dr.async_load(hass, load_empty=True)
+        forward = integration._remote_bus_forwarder(hass, FakeCoordinator(), "e1")
+        forward(RemoteEvent(0x0017, 0, "turn_on"))
+        await hass.async_stop(force=True)
+
+    asyncio.run(run())
+    assert "deprecated" not in caplog.text
+
+
+def test_older_home_assistant_still_finds_the_remote(monkeypatch):
+    # Before 2026.8 there is no async_get_device_by_identifier.
+    found = SimpleNamespace(id="dev1")
+    registry = SimpleNamespace(
+        async_get_device=lambda identifiers: found
+        if identifiers == {remote_device_identifier(REMOTE)} else None,
+    )
+    monkeypatch.setattr(integration.dr, "async_get", lambda hass: registry)
+    assert integration._remote_device(None, "e1", REMOTE) is found
 
 
 # ---------------------------------------------------------------------------
@@ -238,3 +286,14 @@ def test_diagnostics_redacts_a_copy_and_leaves_the_entry_untouched():
     # Nothing that was a key survives anywhere in the output.
     for value in ("00112233445566778899", "ffeeddccbbaa99887766"):
         assert value not in repr(out).lower()
+
+
+def test_diagnostics_say_which_product_each_light_is():
+    from custom_components.haefele_mesh.diagnostics import _nodes_snapshot
+
+    box = {"name": "Box", "mac": "", "unicast": 0x2F, "groups": [0xC001],
+           "type": "com.haefele.led.white", "node_type": "com.haefele.24v.blebox.v2"}
+    coordinator = SimpleNamespace(_nodes_cfg=[box], proxy=None)
+    (node,) = _nodes_snapshot(None, coordinator)
+    assert node["type"] == "com.haefele.led.white"
+    assert node["node_type"] == "com.haefele.24v.blebox.v2"
