@@ -121,12 +121,12 @@ RGB uses the standard BT Mesh **Light HSL** messages, with the same meaning of b
 
 ### Häfele remotes
 
-Each Häfele remote in the `.connect` export becomes a device with one **event entity per position** (1–6), named after the group the position controls in the Häfele app. Every press fires an event, and the remote also gets **device triggers**, so in the automation editor you can pick *Device → your remote → "Position 1: ring up pressed"*.
+Each Häfele remote in the `.connect` export becomes a device with one **event entity per position** (1–6), named after the group the position controls in the Häfele app. Every press in the table below fires an event, and the remote also gets **device triggers**, so in the automation editor you can pick *Device → your remote → "Position 1: ring up pressed"*.
 
 | Control (remote v2) | Event type |
 |---|---|
 | Centre button, short / long press | `turn_on` / `turn_off` |
-| Ring up / down | `brightness_max` / `brightness_min` |
+| Ring up / down, short press | `brightness_max` / `brightness_min` |
 | Ring right / left | `color_temp_cold` / `color_temp_warm` |
 | Buttons A / B / C (only where the app assigned a scene) | `scene_a` / `scene_b` / `scene_c` (with the scene number) |
 
@@ -164,7 +164,7 @@ A press that was recorded over the air and is sent again later is ignored, becau
 - An immediate reconnect is attempted whenever the BLE link drops; a 60 s heartbeat also verifies connectivity as a safety net.
 - An open link is not taken as a working one. Only a light's reply to one of the integration's own state requests proves the link works both ways. A state a light publishes on its own (wall switch, Häfele app) or a remote press only proves the mesh is heard. If no light has replied for 90 s, the heartbeat asks up to three lights for their state. If none answers, the lights go unavailable, the link is dropped and the integration reconnects, trying the other proxies first. The lights come back as soon as one replies. Forced reconnects that keep failing are spaced out up to 15 minutes, and three within 30 minutes raise a persistent notification.
 - Every 15 s the coordinator asks each light for the one status that carries all of its state (CTL, HSL, Lightness or On/Off, depending on the light), so changes made with the physical remote or the Häfele app are reflected in HA, brightness and colour included.
-- Commands are not acknowledged by the mesh. 1.5 s after a command the light is asked for its state, once, and until then older states are not applied: an answer that was already on its way would undo the command on screen.
+- Commands are not acknowledged by the mesh. 1.5 s after a command the light is asked for its state, and until then older states are not applied: an answer that was already on its way would undo the command on screen. One reading is enough, except for an RGB light that is still fading: it does not report where it is going, so it is asked again until it stops, for about 10 s at most.
 - Turning a light on without giving a brightness sends a plain "on", like the centre button of the remote: the light goes back to the level it had, or to its default level if it has one set. Entries created before 0.5.4 need one **Reconfigure** for this; until then the last brightness Home Assistant saw is sent.
 - Secure Network Beacons from the mesh are parsed live; the IV Index is auto-updated if the mesh advances it.
 
@@ -193,8 +193,8 @@ The link to the proxy stayed open but stopped carrying messages, so the integrat
 **No node advertises the proxy at all, although the lights are powered**
 Häfele lights have been seen to stop advertising the Mesh Proxy service (for example after a Home Assistant restart) until their power is cycled. Cutting their power for about 10 s brings them back, and the integration then reconnects on its own.
 
-**Physical remote presses aren't reflected in HA**
-The coordinator polls every 15 s, so expect up to ~15 s of lag after a wall-switch press. If it never catches up, check HA logs for `State poll for ... failed` entries.
+**Changes made outside Home Assistant take a while to show up**
+After a press on a Häfele remote the lights are read in about a second. Changes made with the ring held, a Häfele wall switch or the Häfele app show up at the next poll, up to ~15 s later. If Home Assistant never catches up, check HA logs for `State poll for ... failed` entries.
 
 **Need to see what's really going on**
 Download the integration's diagnostics from **Settings → Devices & Services → Häfele Connect Mesh → ⋮ → Download diagnostics**. The JSON includes:
@@ -211,12 +211,16 @@ BT Mesh requires monotonically increasing sequence numbers. The integration pers
 ## Development
 
 ```bash
-# Run tests
+# Tests with a stubbed Home Assistant
 pip install -r requirements_test.txt
 pytest -v tests/
+
+# Tests against the real Home Assistant package (always in a separate run)
+pip install homeassistant bleak-retry-connector pytest
+pytest -v tests_ha/
 ```
 
-CI runs `pytest` on Python 3.12, 3.13 and 3.14 (with stubbed HA and the latest test deps), `ruff` and gitleaks, plus [HACS action](https://github.com/hacs/action) and [hassfest](https://developers.home-assistant.io/docs/creating_integration_manifest/#hassfest) on every push.
+CI runs `tests/` on Python 3.12, 3.13 and 3.14 and `tests_ha/` on 3.14, `ruff` and gitleaks, plus [HACS action](https://github.com/hacs/action) and [hassfest](https://developers.home-assistant.io/docs/creating_integration_manifest/#hassfest) on every push.
 
 ## Roadmap
 

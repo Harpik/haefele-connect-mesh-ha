@@ -35,7 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   also reveals a command that got lost. While a light is fading, the state
   shown is the one it is going to, or the level it has at that moment if
   somebody is holding the ring of a remote. RGB lights do not report where they
-  are going, so after a command they are asked again until they stop.
+  are going, so after a command they are asked again until they stop, for
+  about 10 s at most.
 - **Turning a light on without a brightness goes back to the level it had**,
   instead of always 100 %. It sends a plain "on", like the centre button of
   the remote, so a light with a default level set goes to that one. If an

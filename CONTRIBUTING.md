@@ -27,10 +27,20 @@ pip install pre-commit && pre-commit install   # installs the secret-scan + lint
 pytest -v tests/
 ```
 
-The unit tests run without Home Assistant or a BLE stack — `conftest.py`
+The tests in `tests/` run without Home Assistant or a BLE stack — `conftest.py`
 stubs the bits of `homeassistant.*` and `bleak*` that `gatt.py` imports
 at module load. If you add a module that pulls more HA runtime, extend
 the stubs there instead of adding HA to the test requirements.
+
+The tests in `tests_ha/` cover the code that faces Home Assistant (entities,
+device triggers, diagnostics) against the real package:
+
+```bash
+pip install homeassistant bleak-retry-connector pytest
+pytest -v tests_ha/
+```
+
+Run the two folders separately: the stubs of one break the other.
 
 The pre-commit setup runs **gitleaks** (secret scan, BT-Mesh-key
 aware — see `.gitleaks.toml`), `ruff` (Python lint), and standard
@@ -65,8 +75,8 @@ fork / branch) and pair it against a physical mesh.
   hardware, split the patch: add the plumbing first with unit tests
   around the pure-logic parts (framing, state machines, conversions)
   and mark the hardware-dependent piece as follow-up.
-- Keep tests offline. No external network, no real Bluetooth, no HA
-  runtime.
+- Keep tests offline. No external network, no real Bluetooth, no running
+  Home Assistant. Only `tests_ha/` may import the `homeassistant` package.
 
 ## Adding a new device type
 
