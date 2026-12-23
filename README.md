@@ -148,7 +148,7 @@ The Häfele app does not know about these changes: it keeps showing a position s
 
 The ring's left and right sides send the same message whether the app sets them to colour temperature or to colour (only the target group changes), so the *ring left* / *ring right* triggers fire in both modes. The event type is reported as `color_temp_warm` / `color_temp_cold` in either case.
 
-After a press, the integration reads the state of the lights in the pressed position's group right away (about a second, plus 0.2 s per light), instead of waiting for the 15 s poll. These reads never overlap the regular poll.
+After a press, the integration reads the state of the lights in the pressed position's group right away (about a second, plus 0.2 s per light), instead of waiting for the 15 s poll. These reads never overlap the regular poll. Holding the ring to dim fires no event yet, and Home Assistant shows the new level at the next poll.
 
 Tests for this part run against the real Home Assistant package in `tests_ha/` (CI job `test-ha`).
 

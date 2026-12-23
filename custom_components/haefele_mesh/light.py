@@ -279,35 +279,30 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
             self._brightness = self._lightness_to_brightness(lightness)
 
     def _apply_status(self, opcode: int, params: bytes) -> bool:
-        """Return True if local state changed.
-
-        While a light is fading, the OnOff, Level, Lightness and CTL statuses
-        carry the present state followed by the target one and the remaining
-        time. The target is what the light was told to do, so it wins.
-        """
+        """Return True if local state changed."""
         before = (
             self._is_on, self._brightness, self._color_temp_kelvin, self._hs_color,
         )
 
         if opcode == OP_ONOFF_STATUS:
             if len(params) >= 1:
-                self._is_on = bool(params[1] if len(params) >= 3 else params[0])
+                self._is_on = bool(self._settled_state(params, 1)[0])
 
         elif opcode == OP_LEVEL_STATUS:
             if len(params) >= 2 and self._capability != CAP_ONOFF:
-                level = struct.unpack_from("<h", params, 2 if len(params) >= 5 else 0)[0]
+                level = struct.unpack("<h", self._settled_state(params, 2))[0]
                 self._apply_lightness(level + 32768)
 
         elif opcode == OP_LIGHTNESS_STATUS:
             if len(params) >= 2 and self._capability != CAP_ONOFF:
                 self._apply_lightness(
-                    struct.unpack_from("<H", params, 2 if len(params) >= 5 else 0)[0]
+                    struct.unpack("<H", self._settled_state(params, 2))[0]
                 )
 
         elif opcode == OP_CTL_STATUS:
             if len(params) >= 4 and self._capability == CAP_COLOR_TEMP:
-                lightness, temperature = struct.unpack_from(
-                    "<HH", params, 4 if len(params) >= 9 else 0
+                lightness, temperature = struct.unpack(
+                    "<HH", self._settled_state(params, 4)
                 )
                 self._apply_lightness(lightness)
                 self._color_temp_kelvin = max(
@@ -445,6 +440,21 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
     # ------------------------------------------------------------------
     # Conversion helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _settled_state(params: bytes, size: int) -> bytes:
+        """The ``size`` bytes of the state a light is in, or is going to.
+
+        While a light is fading, the OnOff, Level, Lightness and CTL statuses
+        carry the present state, the target one and the remaining time. The
+        target is what the light was told to do, so it wins. Except when the
+        remaining time is unknown (0x3F steps): the ring of a remote is being
+        held, the target is the end of the range, and the light will stop
+        wherever the ring is let go.
+        """
+        if len(params) > 2 * size and params[2 * size] & 0x3F != 0x3F:
+            return params[size:2 * size]
+        return params[:size]
 
     @staticmethod
     def _brightness_to_lightness(brightness: int) -> int:

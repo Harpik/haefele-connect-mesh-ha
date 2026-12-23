@@ -264,6 +264,22 @@ def test_on_off_status_while_fading(clock):
     assert entity.is_on is False
 
 
+@pytest.mark.parametrize(("device_type", "opcode", "status"), [
+    ("tunable_white", OP_CTL_STATUS, struct.pack("<HHHHB", 13107, 3000, 0, 3000, 0x3F)),
+    ("dimmable", OP_LIGHTNESS_STATUS, struct.pack("<HHB", 13107, 0, 0x7F)),
+    ("dimmable", OP_LEVEL_STATUS, struct.pack("<hhB", 13107 - 32768, -32768, 0x3F)),
+    ("onoff", OP_ONOFF_STATUS, b"\x01\x00\x3f"),
+])
+def test_while_the_ring_is_held_the_present_state_counts(clock, device_type, opcode, status):
+    """Seen at home: a lamp being dimmed by holding the ring of a remote
+    answered with an unknown remaining time (00008c0a00008c0a3f)."""
+    entity, _proxy = make(device_type)
+    entity._on_status(opcode, status)
+    assert entity.is_on is True
+    if device_type != "onoff":
+        assert entity.brightness == 51
+
+
 def test_the_dimmest_level_is_not_shown_as_zero(clock):
     entity, _proxy = make("dimmable")
     entity._on_status(OP_LIGHTNESS_STATUS, struct.pack("<H", 1))
