@@ -280,6 +280,33 @@ def test_while_the_ring_is_held_the_present_state_counts(clock, device_type, opc
         assert entity.brightness == 51
 
 
+@pytest.mark.parametrize("remaining", [0x46, 0x00])
+def test_an_rgb_light_still_fading_after_a_command_is_asked_again(clock, remaining):
+    """Its status does not say where it is going: a light just turned off would
+    be on again, at the level it was passing through. A remaining time of 0
+    means less than 0.1 s, not that it is over (seen at home on a CTL lamp)."""
+    entity, _proxy = make("rgb")
+    run(entity.async_turn_on(brightness=255))
+    run(entity.async_turn_off())
+    del entity.coordinator.read_backs[:]
+    clock.now += COMMAND_SETTLE + 0.1
+    entity._on_status(OP_HSL_STATUS, struct.pack("<HHHB", 45000, 0, 65535, remaining))
+    assert (entity.is_on, entity.brightness) == (False, 255)
+    assert entity.coordinator.read_backs == [UNICAST]
+    # Once it stops, what it says counts, even if it is not what was asked.
+    entity._on_status(OP_HSL_STATUS, struct.pack("<HHH", 13107, 0, 65535))
+    assert (entity.is_on, entity.brightness) == (True, 51)
+    assert entity.coordinator.read_backs == [UNICAST]
+
+
+def test_a_fade_nobody_asked_for_here_is_shown_as_it_goes(clock):
+    """One started by a schedule of the Häfele app, for example."""
+    entity, _proxy = make("rgb")
+    entity._on_status(OP_HSL_STATUS, struct.pack("<HHHB", 45000, 0, 65535, 0x46))
+    assert (entity.is_on, entity.brightness) == (True, 175)
+    assert entity.coordinator.read_backs == []
+
+
 def test_the_dimmest_level_is_not_shown_as_zero(clock):
     entity, _proxy = make("dimmable")
     entity._on_status(OP_LIGHTNESS_STATUS, struct.pack("<H", 1))

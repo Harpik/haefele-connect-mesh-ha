@@ -36,6 +36,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
+    COMMAND_FADE_MAX,
     COMMAND_SETTLE,
     DOMAIN,
     LIGHT_MAX_KELVIN,
@@ -258,6 +259,14 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
         if self._commands_in_flight or time.monotonic() < self._settled_at:
             # Usually the answer to a Get sent before our command, with the
             # state the light had then. The coordinator will ask it again.
+            return
+        if (
+            opcode == OP_HSL_STATUS and len(params) > 6
+            and time.monotonic() < self._settled_at + COMMAND_FADE_MAX
+        ):
+            # Still fading after our command. This status, unlike the others,
+            # has the present state and the remaining time but no target.
+            self.coordinator.read_back(self._unicast)
             return
         try:
             changed = self._apply_status(opcode, params)

@@ -33,8 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   being turned off. States that arrive while a command is on its way or in the
   1.5 s after it are not applied; then the light is asked for its state, which
   also reveals a command that got lost. While a light is fading, the state
-  shown is the one it is going to (RGB lights do not report it), or the level
-  it has at that moment if somebody is holding the ring of a remote.
+  shown is the one it is going to, or the level it has at that moment if
+  somebody is holding the ring of a remote. RGB lights do not report where they
+  are going, so after a command they are asked again until they stop.
 - **Turning a light on without a brightness goes back to the level it had**,
   instead of always 100 %. It sends a plain "on", like the centre button of
   the remote, so a light with a default level set goes to that one. If an
