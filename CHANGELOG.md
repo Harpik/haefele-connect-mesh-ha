@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.4] — 2026-12-24
+
 ### Security
 
 - **Locks, lifts and motors are no longer added as lights.** They obey on/off
@@ -514,6 +516,7 @@ Initial tagged release after the single-proxy refactor
 (`MeshSession` + `MeshProxyConnection` + `HaefeleCoordinator`,
 with the legacy per-node `MeshGattNode` removed).
 
+[0.5.4]: https://github.com/Harpik/haefele-connect-mesh-ha/releases/tag/v0.5.4
 [0.5.3]: https://github.com/Harpik/haefele-connect-mesh-ha/releases/tag/v0.5.3
 [0.5.2]: https://github.com/Harpik/haefele-connect-mesh-ha/releases/tag/v0.5.2
 [0.5.1]: https://github.com/Harpik/haefele-connect-mesh-ha/releases/tag/v0.5.1
