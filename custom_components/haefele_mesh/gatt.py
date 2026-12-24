@@ -89,8 +89,8 @@ ACK_COPIES = 2
 ACK_COPY_GAP = 0.1
 
 SeqProvider = Callable[[int], Awaitable[int]]
-MessageHandler = Callable[[int, int, bytes], None]
-"""`(src_address, opcode, params) -> None`."""
+MessageHandler = Callable[[int, int, bytes, "tuple[int, int] | None"], None]
+"""`(src_address, opcode, params, (iv_index, seq)) -> None`."""
 
 
 # ---------------------------------------------------------------------------
@@ -119,6 +119,9 @@ class DecodedPdu:
 
     # (src, dst, opcode, params) of a complete access message.
     message: tuple[int, int, int, bytes] | None = None
+    # (IV Index, SEQ) of that message. It only grows for a given sender, so
+    # an old one gives away a message that was recorded and sent again.
+    seq: tuple[int, int] | None = None
     # A Segment Acknowledgment someone sent.
     ack: SegmentAck | None = None
     # (dst, seq_zero, block_ack): segments addressed to us to acknowledge.
@@ -429,12 +432,14 @@ class MeshSession:
                 src, dst, message.seq_auth, message.akf, message.aid,
                 message.szmic, message.upper_transport, ivi,
             )
+            result.seq = (self.rx_iv_index(ivi), message.seq_auth)
             return result
 
         result.message = self._decrypt_upper(
             src, dst, seq, (transport_pdu[0] >> 6) & 1, transport_pdu[0] & 0x3F,
             0, transport_pdu[1:], ivi,
         )
+        result.seq = (self.rx_iv_index(ivi), seq)
         return result
 
     def _decrypt_upper(
@@ -1265,12 +1270,12 @@ class MeshProxyConnection:
             return
         src, dst, opcode, params = result.message
         _LOGGER.debug(
-            "RX src=%04X dst=%04X op=%#06x params=%s",
-            src, dst, opcode, params.hex(),
+            "RX src=%04X dst=%04X op=%#06x params=%s iv/seq=%s",
+            src, dst, opcode, params.hex(), result.seq,
         )
         if self._message_handler is not None:
             try:
-                self._message_handler(src, opcode, params)
+                self._message_handler(src, opcode, params, result.seq)
             except Exception:
                 _LOGGER.exception("Message handler raised for src=%04X", src)
 

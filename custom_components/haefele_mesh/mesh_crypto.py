@@ -8,6 +8,8 @@ BT Mesh spec test vectors.
 
 from __future__ import annotations
 
+from typing import Any
+
 
 def aes_ccm_encrypt(key: bytes, nonce: bytes, plaintext: bytes, tag_length: int = 4) -> bytes:
     from cryptography.hazmat.primitives.ciphers.aead import AESCCM
@@ -93,3 +95,15 @@ def k3(n: bytes) -> bytes:
     t = aes_cmac(salt, n)
     k = aes_cmac(t, b"id64\x01")
     return k[-8:]
+
+
+def network_id_hex(net_key_hex: Any) -> str | None:
+    """Network ID of a hex NetKey: names the network without giving the key away.
+
+    Every proxy advertises it anyway. None if the key is not a valid one.
+    """
+    try:
+        net_key = bytes.fromhex(net_key_hex)
+    except (TypeError, ValueError):
+        return None
+    return k3(net_key).hex() if len(net_key) == 16 else None

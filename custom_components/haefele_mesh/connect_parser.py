@@ -9,6 +9,7 @@ Häfele-specific extensions under tos_* and tos_node/tos_devices per node.
 
 import json
 import logging
+import re
 from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
@@ -26,11 +27,38 @@ _REMOTE_TYPE_PREFIXES = (
     "com.haefele.switch",
 )
 
+# What a device type string stands for, first match wins. Keywords from
+# deviceTypeToFunctionalType in the vendor's own Node-RED module
+# (@thingos/node-red-mesh2x 1.1.2, MIT). What moves or unlocks something goes
+# first and is matched more broadly than there: a light left out by mistake
+# is an annoyance, a lock taken for a light opens a door.
+_TYPE_KINDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("actuator", ("lift", "lock", ".motor")),
+    ("light", (".rgb",)),
+    ("light", (
+        ".multiwhite", ".mw", ".r1mw", ".lighting.pad.direct",
+        ".lighting.pad.indirect", ".leggera", ".zen",
+    )),
+    ("relay", (".actuator", ".socket", ".relay")),
+    ("light", (".white", ".receiver")),
+    ("control", (".motion.sensor", "switch")),
+)
+
+# Why a node gets no light entity ("reason" in the parser's "skipped" list).
+SKIP_ACTUATOR = "actuator"  # lock, lift or motor: never a light
+SKIP_CONTROL = "control"  # remote, switch, sensor: sends, does not obey
+SKIP_UNKNOWN_ON_OFF = "unknown_on_off"  # obeys on/off, but what is it?
+SKIP_UNKNOWN = "unknown"  # nothing says it can be driven
+
 MODEL_GENERIC_ONOFF_SERVER = 0x1000
 MODEL_LIGHT_LIGHTNESS_SERVER = 0x1300
 MODEL_LIGHT_CTL_SERVER = 0x1303
 MODEL_LIGHT_CTL_TEMPERATURE_SERVER = 0x1306
 MODEL_LIGHT_HSL_SERVER = 0x1307
+# Configuration and Health: every node has them, whatever it is.
+_FOUNDATION_MODELS = {0x0000, 0x0001, 0x0002, 0x0003}
+# Generic OnOff / Level, Scene, Lightness, CTL and HSL clients.
+_CLIENT_MODELS = {0x1001, 0x1003, 0x1205, 0x1302, 0x1305, 0x1309}
 
 _MODEL_ID_KEYS = ("modelId", "modelID", "model_id", "id")
 
@@ -58,13 +86,17 @@ def _model_id_from_entry(model: Any) -> int | None:
     return _parse_model_id(model)
 
 
-def detect_device_type_from_models(models: list[Any]) -> str:
-    """Detect a light device type from Bluetooth Mesh SIG server models."""
-    model_ids = {
+def _model_ids(models: list[Any]) -> set[int]:
+    return {
         model_id
         for model in models
         if (model_id := _model_id_from_entry(model)) is not None
     }
+
+
+def detect_device_type_from_models(models: list[Any]) -> str:
+    """Detect a light device type from Bluetooth Mesh SIG server models."""
+    model_ids = _model_ids(models)
 
     if MODEL_LIGHT_HSL_SERVER in model_ids:
         return "rgb"
@@ -80,21 +112,88 @@ def detect_device_type_from_models(models: list[Any]) -> str:
     return "unknown"
 
 
-def _detect_device_type_from_node_models(node: dict[str, Any]) -> str:
-    """Detect a light device type from all element models in a node."""
-    node_models: list[Any] = []
-    elements = node.get("elements", [])
+def _tos_devices(node: dict[str, Any]) -> list[dict[str, Any]]:
+    devices = node.get("tos_devices")
+    return [d for d in devices if isinstance(d, dict)] if isinstance(devices, list) else []
+
+
+def _first_output(node: dict[str, Any], node_type: str, unicast: int) -> dict[str, Any]:
+    """The tos_devices entry for what a command to ``unicast`` reaches.
+
+    A Mesh Box lists itself first and then one entry per configured output,
+    each with its own meshAddress; the first output shares the box's address.
+    Luminaires and relays only list themselves.
+    """
+    devices = _tos_devices(node)
+    here = [d for d in devices if _parse_unicast(d.get("meshAddress", unicast)) == unicast]
+    outputs = [d for d in here if d.get("type") and d.get("type") != node_type]
+    return (outputs or here or devices or [{}])[0]
+
+
+def _first_output_models(node: dict[str, Any], unicast: int) -> list[Any]:
+    """Models of the first output: its elements end where the next entry starts.
+
+    Without this a box with a relay on its first output and a colour strip
+    on the second would pass for a colour light.
+    """
+    elements = node.get("elements")
     if not isinstance(elements, list):
-        return "unknown"
+        return []
+    starts = [
+        address - unicast for d in _tos_devices(node)
+        if (address := _parse_unicast(d.get("meshAddress"))) > unicast
+    ]
+    models: list[Any] = []
+    for element in elements[:min(starts, default=len(elements))]:
+        if isinstance(element, dict) and isinstance(element.get("models"), list):
+            models.extend(element["models"])
+    return models
 
-    for element in elements:
-        if not isinstance(element, dict):
-            continue
-        models = element.get("models", [])
-        if isinstance(models, list):
-            node_models.extend(models)
 
-    return detect_device_type_from_models(node_models)
+def _type_kind(device_type: str) -> str | None:
+    type_lower = device_type.lower()
+    for kind, keywords in _TYPE_KINDS:
+        if any(k in type_lower for k in keywords):
+            return kind
+    return None
+
+
+def _light_type(
+    device_type: str, models: list[Any], name: str,
+) -> tuple[str | None, str | None]:
+    """(light type, None), or (None, why it must not be a light).
+
+    An entity in the light domain is switched by "turn on all the lights",
+    so whatever is not known to be a light, a relay or a socket stays out.
+    """
+    kind = _type_kind(device_type)
+    if kind == "actuator":
+        return None, SKIP_ACTUATOR
+    if device_type.lower().startswith(_REMOTE_TYPE_PREFIXES):
+        return None, SKIP_CONTROL
+
+    # Prefer Bluetooth Mesh SIG server models when present. The type string
+    # is a vendor product ID: a compatibility fallback for exports without
+    # useful model data.
+    by_models = detect_device_type_from_models(models)
+    by_type = _detect_device_type_from_tos_type(device_type, name)
+    if by_models == "onoff":
+        # A Mesh Box switches whatever is plugged into it, and its own type
+        # does not say what that is.
+        if "box" not in device_type.lower() and (
+            kind in ("light", "relay") or not device_type
+            or by_type not in (None, "unknown")
+        ):
+            return by_models, None
+        return None, SKIP_UNKNOWN_ON_OFF
+    if by_models != "unknown":
+        return by_models, None
+    ids = _model_ids(models)
+    if kind == "control" or by_type is None or ids & _CLIENT_MODELS:
+        return None, SKIP_CONTROL
+    if by_type == "unknown" or ids & _FOUNDATION_MODELS:
+        return None, SKIP_UNKNOWN
+    return by_type, None
 
 
 def _detect_device_type_from_tos_type(node_type: str, name: str) -> str | None:
@@ -102,9 +201,8 @@ def _detect_device_type_from_tos_type(node_type: str, name: str) -> str | None:
     if node_type:
         type_lower = node_type.lower()
         if any(type_lower.startswith(p) for p in _REMOTE_TYPE_PREFIXES):
-            _LOGGER.debug("Skipping non-light node %s (%s)", name, node_type)
             return None
-        if "tw" in type_lower or "tunable" in type_lower:
+        if re.search(r"\.tw(?![a-z])|tunable", type_lower):  # ".tw.1c", ".tw1c"
             return "tunable_white"
         if "rgb" in type_lower or "hsl" in type_lower or "color" in type_lower:
             return "rgb"
@@ -178,8 +276,14 @@ def parse_connect_file(content: str) -> dict:
                     "device_key": str,
                     "groups": [int],
                     "device_type": str,
+                    "type": str,  # vendor type of the first output
+                    "node_type": str,  # vendor type of the box or luminaire
                     "firmware": str,
                 }
+            ],
+            # Nodes that get no light entity, remotes aside.
+            "skipped": [
+                {"name": str, "type": str, "node_type": str, "unicast": int, "reason": str}
             ]
         }
     """
@@ -283,6 +387,7 @@ def parse_connect_file(content: str) -> dict:
         count = len(elements) if isinstance(elements, list) else 0
         reserved_unicasts.append({"unicast": addr, "elements": max(count, 1)})
 
+    skipped: list[dict[str, Any]] = []
     for node in node_list:
         if not isinstance(node, dict):
             continue
@@ -304,26 +409,32 @@ def parse_connect_file(content: str) -> dict:
 
         # Get name from tos_devices (first device entry)
         name = "Unknown"
-        device_type = "unknown"
         if isinstance(tos_devices, list) and tos_devices:
             dev = tos_devices[0]
             if isinstance(dev, dict):
                 name = dev.get("name", "").strip() or "Unknown"
 
-        type_lower = node_type.lower() if isinstance(node_type, str) else ""
-        if any(type_lower.startswith(p) for p in _REMOTE_TYPE_PREFIXES):
-            _LOGGER.debug("Skipping non-light node %s (%s)", name, node_type)
-            continue
+        node_type = node_type if isinstance(node_type, str) else ""
+        if node_type.lower().startswith("com.haefele.remote"):
+            continue  # _parse_remotes describes them
 
-        # Prefer Bluetooth Mesh SIG server models when present. The
-        # tos_node.type string is a vendor product ID and is only a
-        # compatibility fallback for exports without useful model data.
-        device_type = _detect_device_type_from_node_models(node)
-        if device_type == "unknown":
-            fallback_type = _detect_device_type_from_tos_type(node_type, name)
-            if fallback_type is None:
-                continue
-            device_type = fallback_type
+        output = _first_output(node, node_type, unicast)
+        output_type = output.get("type")
+        if not isinstance(output_type, str) or not output_type:
+            output_type = node_type
+        device_type, reason = _light_type(
+            output_type, _first_output_models(node, unicast), name,
+        )
+        if device_type is None:
+            _LOGGER.info("Not adding %s (%s) as a light: %s", name, output_type, reason)
+            skipped.append({
+                "name": str(output.get("name") or name).strip(),
+                "type": output_type,
+                "node_type": node_type,
+                "unicast": unicast,
+                "reason": reason,
+            })
+            continue
 
         # Fallback MAC: not in tos_node (shouldn't happen, but be safe)
         if not mac:
@@ -361,6 +472,8 @@ def parse_connect_file(content: str) -> dict:
             "device_key": _normalize_hex_key(device_key) if device_key else "",
             "groups": groups,
             "device_type": device_type,
+            "type": output_type,
+            "node_type": node_type,
             "firmware": firmware,
         })
 
@@ -378,6 +491,7 @@ def parse_connect_file(content: str) -> dict:
         "allocated_unicast_ranges": allocated_unicast_ranges,
         "reserved_unicasts": reserved_unicasts,
         "nodes": nodes,
+        "skipped": skipped,
         "remotes": _parse_remotes(node_list, data.get("tos_groups")),
     }
 

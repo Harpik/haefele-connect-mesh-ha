@@ -13,6 +13,7 @@ from custom_components.haefele_mesh.connect_parser import parse_connect_file
 from custom_components.haefele_mesh.remote import (
     DEDUP_WINDOW,
     EVENT_TYPES,
+    LATE_COPY_SLACK,
     RemoteDecoder,
     module_count,
 )
@@ -251,3 +252,62 @@ def test_malformed_device_key_is_dropped():
     node["deviceKey"] = "not-a-key"
     doc["nodes"].append(node)
     assert parse_connect_file(json.dumps(doc))["remotes"][0]["device_key"] == ""
+
+
+# ---------------------------------------------------------------------------
+# Recorded presses (Mesh Profile §3.8.8)
+# ---------------------------------------------------------------------------
+
+ON = bytes.fromhex("01d3")
+
+
+def test_a_recorded_press_is_ignored_for_good():
+    d = _decoder()
+    assert d.decode(0x0017, 0x8203, ON, now=0, seq=(1, 100)) is not None
+    # Same frame, long after the TID could have been reused.
+    for later in (DEDUP_WINDOW + 1, 86400.0):
+        assert d.decode(0x0017, 0x8203, ON, now=later, seq=(1, 100)) is None
+    # The next real press is fine, even with the same TID.
+    assert d.decode(0x0017, 0x8203, ON, now=90000.0, seq=(1, 101)) is not None
+
+
+def test_controls_may_count_separately():
+    # Elements of a node need not share a counter: a lower number from
+    # another position is a real press, not a recording.
+    d = _decoder()
+    assert d.decode(0x0017, 0x8203, ON, now=0, seq=(1, 5000)) is not None
+    assert d.decode(0x001F, 0x8203, ON, now=60, seq=(1, 40)).module == 2
+    assert d.decode(0x001F, 0x8203, ON, now=120, seq=(1, 40)) is None
+
+
+def test_seq_starts_over_with_a_new_iv_index():
+    d = _decoder()
+    assert d.decode(0x0017, 0x8203, ON, now=0, seq=(1, 0xFFFFF0)) is not None
+    assert d.decode(0x0017, 0x8203, ON, now=60, seq=(2, 5)) is not None
+    assert d.decode(0x0017, 0x8203, ON, now=120, seq=(1, 0xFFFFF5)) is None
+
+
+def test_messages_that_are_no_press_count_too():
+    d = _decoder()
+    assert d.decode(0x0017, 0x8204, b"\x01", now=0, seq=(1, 300)) is None  # a status
+    assert d.decode(0x0017, 0x8203, ON, now=1, seq=(1, 299)) is None
+
+
+def test_each_remote_has_its_own_count():
+    d = RemoteDecoder([
+        {"unicast": 0x0017, "elements": 4, "modules": [{}]},
+        {"unicast": 0x0100, "elements": 4, "modules": [{}]},
+    ])
+    assert d.decode(0x0017, 0x8203, ON, now=0, seq=(1, 9000)) is not None
+    assert d.decode(0x0100, 0x8203, ON, now=0, seq=(1, 5)) is not None
+
+
+def test_a_remote_that_counts_from_zero_again_is_reported_once(caplog):
+    # Reset in the app: nothing else would tell why its buttons do nothing.
+    d = _decoder()
+    assert d.decode(0x0017, 0x8203, ON, now=0, seq=(1, 5000)) is not None
+    d.decode(0x0017, 0x8203, ON, now=1, seq=(1, 5000 - LATE_COPY_SLACK))
+    assert caplog.text == ""  # a late copy of a press, nothing to tell
+    for seq in (3, 4, 5):
+        assert d.decode(0x0017, 0x8203, ON, now=60 + seq, seq=(1, seq)) is None
+    assert caplog.text.count("Ignoring messages from remote 0017") == 1

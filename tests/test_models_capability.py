@@ -102,7 +102,7 @@ def _load_resolve_capability():
         CoordinatorEntity=_CoordEntity,
     )
 
-    # coordinator.py pulls more HA runtime — stub its two exports, but only
+    # coordinator.py pulls more HA runtime — stub what light.py uses, but only
     # while light.py is imported: a fake left in sys.modules would shadow the
     # real coordinator for test modules that run after this one.
     fake_key = "custom_components.haefele_mesh.coordinator"
@@ -111,6 +111,7 @@ def _load_resolve_capability():
         coord = types.ModuleType(fake_key)
         coord.HaefeleCoordinator = type("HaefeleCoordinator", (), {})
         coord._node_id = lambda cfg: cfg.get("mac", "")
+        coord.light_device_identifier = lambda cfg: ("haefele_mesh", cfg.get("mac", ""))
         sys.modules[fake_key] = coord
 
     import importlib

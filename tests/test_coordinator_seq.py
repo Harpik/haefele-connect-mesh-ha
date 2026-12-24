@@ -140,6 +140,12 @@ class FakeProxy:
     async def get_ctl(self, dst):
         self.calls.append(("ctl", dst))
 
+    async def get_lightness(self, dst):
+        self.calls.append(("lightness", dst))
+
+    async def get_hsl(self, dst):
+        self.calls.append(("hsl", dst))
+
     async def send_devkey(self, dst, opcode, params):
         self.calls.append(("devkey", dst, opcode, params))
 
@@ -162,11 +168,12 @@ def _config(**overrides):
         "src_address_base": 0x00C8,
         "nodes": [
             {"name": "TW spot", "mac": "AA:BB:CC:DD:EE:01", "unicast": 0x0017,
-             "groups": [0xC001], "device_type": "tunable_white"},
+             "groups": [0xC001], "device_type": "tunable_white",
+             "type": "com.haefele.led.multiwhite.spot"},
             {"name": "Dim", "mac": "AA:BB:CC:DD:EE:02", "unicast": 0x002F,
-             "groups": [], "device_type": "dimmable"},
+             "groups": [], "device_type": "dimmable", "type": "com.haefele.led.white"},
             {"name": "Relay", "mac": "AA:BB:CC:DD:EE:03", "unicast": 0x003A,
-             "groups": [], "device_type": "onoff"},
+             "groups": [], "device_type": "onoff", "type": "com.haefele.socket"},
         ],
     }
     cfg.update(overrides)
@@ -607,10 +614,100 @@ def test_rotation_filter_task_is_tracked_and_cancelled_on_shutdown():
 # ---------------------------------------------------------------------------
 
 def test_poll_sends_one_get_per_node_matching_capability():
-    c = _coordinator()
+    # Each light is asked for the status that carries all of its state, so
+    # brightness and colour set outside Home Assistant show up too.
+    rgb = {"name": "RGB", "mac": "AA:BB:CC:DD:EE:04", "unicast": 0x0040,
+           "groups": [], "device_type": "rgb", "type": "com.haefele.led.rgb"}
+    c = _coordinator(nodes=[*_config()["nodes"], rgb])
     c.proxy = FakeProxy()
     asyncio.run(c._poll_all_nodes())
-    assert c.proxy.calls == [("ctl", 0x0017), ("onoff", 0x002F), ("onoff", 0x003A)]
+    assert c.proxy.calls == [
+        ("ctl", 0x0017), ("lightness", 0x002F), ("onoff", 0x003A), ("hsl", 0x0040),
+    ]
+
+
+def test_entries_imported_earlier_are_asked_for_on_off_too():
+    # Their kind of light may be that of another output of the same box, and
+    # then the output that answers knows nothing but on/off.
+    old = [
+        {"name": kind, "mac": f"AA:BB:CC:DD:EE:{i:02X}", "unicast": i, "groups": [],
+         "device_type": kind}
+        for i, kind in enumerate(("tunable_white", "dimmable", "rgb", "onoff"), start=1)
+    ]
+    c = _coordinator(nodes=old)
+    c.proxy = FakeProxy()
+    asyncio.run(c._poll_all_nodes())
+    assert c.proxy.calls == [
+        ("ctl", 1), ("onoff", 2), ("lightness", 2), ("onoff", 3), ("hsl", 3), ("onoff", 4),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Reading a light back after a command
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def settle(monkeypatch):
+    monkeypatch.setattr(coord_mod, "COMMAND_SETTLE", 0.02)
+
+
+def test_only_the_commanded_light_is_read_back_once_it_settled(settle):
+    c = _coordinator()
+    c.proxy = _connected_proxy()
+
+    async def run():
+        c.read_back(0x002F)
+        await asyncio.sleep(0.005)
+        assert c.proxy.calls == []  # not yet: it would answer the old state
+        await asyncio.gather(*c._background_tasks)
+
+    asyncio.run(run())
+    assert c.proxy.calls == [("lightness", 0x002F)]
+
+
+def test_dragging_a_slider_ends_in_one_read(settle):
+    c = _coordinator()
+    c.proxy = _connected_proxy()
+
+    async def run():
+        for _ in range(5):
+            c.read_back(0x0017)
+            await asyncio.sleep(0.008)
+        assert c.proxy.calls == []
+        c.read_back(0x003A)  # another light meanwhile has its own turn
+        await asyncio.gather(*c._background_tasks)
+
+    asyncio.run(run())
+    assert c.proxy.calls == [("ctl", 0x0017), ("onoff", 0x003A)]
+
+
+def test_a_light_commanded_later_is_read_back_too(settle):
+    c = _coordinator()
+    c.proxy = _connected_proxy()
+
+    async def run():
+        for unicast in (0x0017, 0x002F):
+            c.read_back(unicast)
+            await asyncio.gather(*c._background_tasks)
+
+    asyncio.run(run())
+    assert c.proxy.calls == [("ctl", 0x0017), ("lightness", 0x002F)]
+
+
+def test_no_read_back_without_a_link_nor_while_closing(settle):
+    c = _coordinator()
+    c.proxy = FakeProxy()  # not connected: a Get would start a reconnect
+
+    async def run():
+        c.read_back(0x0017)
+        await asyncio.gather(*c._background_tasks)
+        c.proxy.is_connected = True
+        await c.async_shutdown()
+        c.read_back(0x0017)
+        assert not c._background_tasks
+
+    asyncio.run(run())
+    assert c.proxy.calls == []
 
 
 # ---------------------------------------------------------------------------
@@ -735,7 +832,40 @@ def test_remote_press_reaches_listeners_once_and_polls_the_lights(monkeypatch):
     asyncio.run(run())
     assert [(e.module, e.event_type) for e in events] == [(1, "turn_on")]
     # One immediate state read of every light, not one per frame.
-    assert c.proxy.calls == [("ctl", 0x0017), ("onoff", 0x002F), ("onoff", 0x003A)]
+    assert c.proxy.calls == [("ctl", 0x0017), ("lightness", 0x002F), ("onoff", 0x003A)]
+
+
+def test_a_press_recorded_and_sent_again_later_does_nothing(monkeypatch):
+    monkeypatch.setattr(coord_mod, "QUICK_POLL_DELAY", 0)
+    c = _coordinator(remotes=[_REMOTE])
+    c.proxy = _connected_proxy()
+    events = []
+    c.register_remote_listener(events.append)
+    awake = []
+    c.remote_config.on_remote_activity = awake.append
+
+    async def run():
+        c._dispatch_status(0x0104, 0x8203, bytes.fromhex("011e"), (1, 500))
+        await asyncio.gather(*c._background_tasks)
+        c._remote_decoder._seen.clear()  # long after the TID window
+        c.proxy.calls.clear()
+        c._dispatch_status(0x0104, 0x8203, bytes.fromhex("011e"), (1, 500))
+        assert not c._background_tasks
+
+    asyncio.run(run())
+    assert len(events) == 1
+    assert awake == [0x0100]
+    assert c.proxy.calls == []
+
+
+def test_a_light_with_a_lower_seq_is_still_heard():
+    # A lamp that was reset and restored in the app counts from zero again.
+    c = _coordinator()
+    heard = []
+    c.register_status_handler(0x002F, lambda opcode, params: heard.append(params))
+    c._dispatch_status(0x002F, 0x8204, b"\x01", (1, 9000))
+    c._dispatch_status(0x002F, 0x8204, b"\x00", (1, 3))
+    assert heard == [b"\x01", b"\x00"]
 
 
 def test_light_status_is_not_taken_for_a_remote_press():

@@ -1,9 +1,13 @@
-"""async_setup_entry: failures raise ConfigEntryNotReady and leave nothing running."""
+"""async_setup_entry: failures raise ConfigEntryNotReady and leave nothing running.
+
+Also entry migration and the notice for entries that may hold a lock.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import sys
 import types
 from pathlib import Path
@@ -57,6 +61,8 @@ class _FakeCoordinator:
 
 _retire_calls: list[tuple[object, str]] = []
 _retire_error: list[Exception] = []
+# Open Repairs issues: {issue_id: arguments}
+_issues: dict[str, dict] = {}
 
 
 async def _fake_retire(hass, data, entry_id):
@@ -80,9 +86,18 @@ def integration(monkeypatch):
         ce = types.ModuleType("homeassistant.config_entries")
         ce.ConfigEntry = object
         monkeypatch.setitem(sys.modules, "homeassistant.config_entries", ce)
+    for helper in ("homeassistant.helpers", "homeassistant.helpers.device_registry"):
+        if helper not in sys.modules:
+            monkeypatch.setitem(sys.modules, helper, types.ModuleType(helper))
+    ir = types.ModuleType("homeassistant.helpers.issue_registry")
+    ir.IssueSeverity = types.SimpleNamespace(WARNING="warning")
+    ir.async_create_issue = lambda hass, domain, issue_id, **kw: _issues.update({issue_id: kw})
+    ir.async_delete_issue = lambda hass, domain, issue_id: _issues.pop(issue_id, None)
+    monkeypatch.setitem(sys.modules, "homeassistant.helpers.issue_registry", ir)
     coord = types.ModuleType("custom_components.haefele_mesh.coordinator")
     coord.HaefeleCoordinator = _FakeCoordinator
     coord.async_retire_entry_seq = _fake_retire
+    coord.light_device_identifier = lambda node: ("haefele_mesh", node["mac"])
     monkeypatch.setitem(sys.modules, "custom_components.haefele_mesh.coordinator", coord)
 
     name = "custom_components.haefele_mesh._setup_entry_under_test"
@@ -96,6 +111,7 @@ def integration(monkeypatch):
     _FakeCoordinator.fail_refresh = None
     _retire_calls.clear()
     _retire_error.clear()
+    _issues.clear()
     return module
 
 
@@ -212,3 +228,105 @@ def test_a_failure_keeping_the_counters_does_not_block_the_removal(integration, 
     hass, entry, _forwarded = _hass_and_entry()
     asyncio.run(integration.async_remove_entry(hass, entry))  # no raise
     assert "Could not keep the SEQ counters" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Entries imported before 0.5.4: an on/off "light" may be a lock
+# ---------------------------------------------------------------------------
+
+def _entry_with(*nodes):
+    return _hass_and_entry({**VALID_DATA, "nodes": list(nodes)})
+
+
+@pytest.mark.parametrize("device_type", ["onoff", "unknown"])
+def test_an_old_on_off_light_asks_for_a_reconfigure(integration, device_type):
+    lamp = {"name": "Lamp", "device_type": "tunable_white"}
+    hass, entry, _forwarded = _entry_with(lamp, {"name": "Box", "device_type": device_type})
+    assert asyncio.run(integration.async_setup_entry(hass, entry)) is True
+    ((issue_id, issue),) = _issues.items()
+    assert issue_id == "on_off_devices_abc"
+    assert issue["translation_key"] == "on_off_devices"
+    assert issue["translation_placeholders"] == {"names": "Box"}
+    assert issue["is_fixable"] is False
+
+
+def test_the_notice_goes_away_after_the_reconfigure(integration):
+    _issues["on_off_devices_abc"] = {}
+    relay = {"name": "Relay", "device_type": "onoff", "type": "com.haefele.socket"}
+    hass, entry, _forwarded = _entry_with(relay)
+    assert asyncio.run(integration.async_setup_entry(hass, entry)) is True
+    assert _issues == {}
+
+
+def test_no_notice_for_old_entries_with_real_lights_only(integration):
+    hass, entry, _forwarded = _entry_with({"name": "Lamp", "device_type": "dimmable"})
+    assert asyncio.run(integration.async_setup_entry(hass, entry)) is True
+    assert _issues == {}
+
+
+def test_removing_the_entry_removes_its_notice(integration):
+    _issues["on_off_devices_abc"] = {}
+    hass, entry, _forwarded = _hass_and_entry()
+    asyncio.run(integration.async_remove_entry(hass, entry))
+    assert _issues == {}
+
+
+def test_the_notice_has_its_texts():
+    folder = INIT_PATH.parent
+    for name in ("strings.json", "translations/en.json", "translations/es.json"):
+        issue = json.loads((folder / name).read_text(encoding="utf-8"))["issues"]["on_off_devices"]
+        assert issue["title"]
+        assert "{names}" in issue["description"]
+
+
+# ---------------------------------------------------------------------------
+# Migration
+# ---------------------------------------------------------------------------
+
+def _migrate(integration, **attrs):
+    updates = []
+
+    def async_update_entry(entry, **changes):
+        updates.append(changes)
+        for key, value in changes.items():
+            setattr(entry, key, value)
+
+    hass = types.SimpleNamespace(
+        config_entries=types.SimpleNamespace(async_update_entry=async_update_entry),
+    )
+    entry = types.SimpleNamespace(**{
+        "version": 2, "minor_version": 1, "data": VALID_DATA,
+        "unique_id": VALID_DATA["network_key"][:16].lower(), **attrs,
+    })
+    return asyncio.run(integration.async_migrate_entry(hass, entry)), entry, updates
+
+
+def test_the_entry_no_longer_uses_half_the_netkey_as_its_id(integration):
+    from custom_components.haefele_mesh.mesh_crypto import network_id_hex
+
+    ok, entry, _updates = _migrate(integration)
+    assert ok is True
+    # Same major version: releases before 0.5.4 still load the entry.
+    assert (entry.version, entry.minor_version) == (2, 2)
+    assert entry.unique_id == network_id_hex(VALID_DATA["network_key"])
+    assert entry.unique_id not in VALID_DATA["network_key"].lower()
+    assert entry.data is VALID_DATA
+
+
+def test_a_version_1_entry_goes_through_both_steps(integration):
+    data = {**VALID_DATA, "src_address_base": 0x0060}
+    ok, entry, _updates = _migrate(integration, version=1, data=data)
+    assert ok is True
+    assert (entry.version, entry.minor_version) == (2, 2)
+    assert entry.data["src_address_base"] == 0x00C8
+    assert entry.unique_id != VALID_DATA["network_key"][:16].lower()
+
+
+def test_an_unusable_key_does_not_stop_the_migration(integration):
+    ok, entry, _updates = _migrate(integration, data={"network_key": "zz"}, unique_id="old")
+    assert (ok, entry.unique_id, entry.minor_version) == (True, "old", 2)
+
+
+def test_an_entry_from_a_newer_major_version_is_refused_untouched(integration):
+    ok, _entry, updates = _migrate(integration, version=3)
+    assert (ok, updates) == (False, [])

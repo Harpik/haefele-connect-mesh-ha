@@ -8,6 +8,8 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+
 from custom_components.haefele_mesh.addressing import pick_initial_src
 from custom_components.haefele_mesh.const import ROTATION_SEARCH_TOP, SRC_ADDRESS_BASE
 
@@ -157,3 +159,62 @@ def test_new_entry_is_created_with_the_picked_src():
     flow.async_create_entry = lambda **kw: kw
     result = asyncio.run(flow.async_step_confirm({}))
     assert result["data"]["src_address_base"] == ROTATION_SEARCH_TOP
+
+
+# ---------------------------------------------------------------------------
+# config_flow: identity of the entry
+# ---------------------------------------------------------------------------
+
+NET_KEY_HEX = "00112233445566778899aabbccddeeff"
+FIXTURE = Path(__file__).parent / "fixtures" / "minimal.connect.json"
+
+
+class _Abort(Exception):
+    """Stand-in for Home Assistant's AbortFlow, an exception like any other."""
+
+
+def _user_flow(configured_keys=(), configured_ids=()):
+    flow = cf.HaefeleConfigFlow.__new__(cf.HaefeleConfigFlow)
+    flow.hass = _Hass()
+    flow._parsed_config = None
+
+    def abort_entries_match(match):
+        if match["network_key"] in configured_keys:
+            raise _Abort("already_configured")
+
+    async def set_unique_id(unique_id):
+        flow.unique_id_set = unique_id
+
+    def abort_if_configured():
+        if flow.unique_id_set in configured_ids:
+            raise _Abort("already_configured")
+
+    flow._async_abort_entries_match = abort_entries_match
+    flow.async_set_unique_id = set_unique_id
+    flow._abort_if_unique_id_configured = abort_if_configured
+    flow.async_show_form = lambda **kw: kw
+    return flow
+
+
+def _submit(flow):
+    text = FIXTURE.read_text(encoding="utf-8")
+    return asyncio.run(flow.async_step_user({cf._FIELD_TEXT: text}))
+
+
+def test_the_unique_id_gives_nothing_of_the_key_away():
+    flow = _user_flow()
+    assert _submit(flow)["step_id"] == "confirm"
+    assert len(flow.unique_id_set) == 16
+    assert flow.unique_id_set not in NET_KEY_HEX
+
+
+def test_adding_the_same_network_twice_aborts_instead_of_showing_an_error():
+    from custom_components.haefele_mesh.mesh_crypto import network_id_hex
+
+    for flow in (
+        _user_flow(configured_ids=[network_id_hex(NET_KEY_HEX)]),
+        # An entry that still has the old unique ID (e.g. disabled).
+        _user_flow(configured_keys=[NET_KEY_HEX]),
+    ):
+        with pytest.raises(_Abort):
+            _submit(flow)

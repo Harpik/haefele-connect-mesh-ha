@@ -115,5 +115,11 @@
         }
       }
     }
+  },
+  "issues": {
+    "on_off_devices": {
+      "title": "Comprueba qué son estas luces Häfele",
+      "description": "{names}: las añadió una versión anterior, que convertía en luz todo lo que se puede encender y apagar, también cerraduras, elevadores y motores. «Enciende todas las luces» los accionaría.\n\nVuelve a exportar la red desde la app de Häfele y usa **Reconfigurar** en la integración Häfele Connect Mesh. Lo que no sea una luz, un relé o un enchufe se quedará fuera y este aviso desaparecerá."
+    }
   }
 }

@@ -30,8 +30,8 @@ from custom_components.haefele_mesh.coordinator import (
     STORE_KEY_IV_INDEX,
     HaefeleCoordinator,
     async_retire_entry_seq,
-    network_registry_key,
 )
+from custom_components.haefele_mesh.mesh_crypto import network_id_hex
 
 SEQ_KEY = coord_mod.SEQ_STORAGE_KEY
 REGISTRY_KEY = coord_mod.SRC_REGISTRY_STORAGE_KEY
@@ -97,9 +97,9 @@ def test_registry_holds_the_network_id_not_the_key():
     FakeStore.data[f"{SEQ_KEY}_old"] = {str(SRC): OLD_SEQ}
     _remove("old")
     networks = FakeStore.data[REGISTRY_KEY]["networks"]
-    assert list(networks) == [network_registry_key(NET_KEY_HEX)]
+    assert list(networks) == [network_id_hex(NET_KEY_HEX)]
     assert NET_KEY_HEX.lower() not in repr(FakeStore.data[REGISTRY_KEY]).lower()
-    assert networks[network_registry_key(NET_KEY_HEX)] == {str(SRC): OLD_SEQ}
+    assert networks[network_id_hex(NET_KEY_HEX)] == {str(SRC): OLD_SEQ}
 
 
 def test_metadata_keys_are_not_taken_for_src_counters():
@@ -109,7 +109,7 @@ def test_metadata_keys_are_not_taken_for_src_counters():
         "0": 9, "40000": 9, "301": -1,
     }
     _remove("old")
-    stored = FakeStore.data[REGISTRY_KEY]["networks"][network_registry_key(NET_KEY_HEX)]
+    stored = FakeStore.data[REGISTRY_KEY]["networks"][network_id_hex(NET_KEY_HEX)]
     assert stored == {str(SRC): OLD_SEQ}
 
 
@@ -137,7 +137,7 @@ def test_repeated_removals_keep_the_highest_counter():
     _remove("a")
     FakeStore.data[f"{SEQ_KEY}_b"] = {str(SRC): OLD_SEQ - 10, "300": 7}
     _remove("b")
-    stored = FakeStore.data[REGISTRY_KEY]["networks"][network_registry_key(NET_KEY_HEX)]
+    stored = FakeStore.data[REGISTRY_KEY]["networks"][network_id_hex(NET_KEY_HEX)]
     assert stored == {str(SRC): OLD_SEQ, "300": 7}
 
 
@@ -193,12 +193,12 @@ def test_legacy_merge_never_lowers_the_entrys_own_counter():
     FakeStore.data[f"{SEQ_KEY}_legacy"] = {str(SRC): OLD_SEQ}
     FakeStore.data[SEQ_KEY] = {str(SRC): OLD_SEQ - 1000, "300": 7}
     asyncio.run(async_retire_entry_seq(object(), _config(), "legacy"))
-    stored = FakeStore.data[REGISTRY_KEY]["networks"][network_registry_key(NET_KEY_HEX)]
+    stored = FakeStore.data[REGISTRY_KEY]["networks"][network_id_hex(NET_KEY_HEX)]
     assert stored == {str(SRC): OLD_SEQ, "300": 7}
 
 
 def test_stored_counters_above_the_24_bit_range_are_clamped():
     FakeStore.data[f"{SEQ_KEY}_old"] = {str(SRC): SEQ_MAX + 50}
     _remove("old")
-    stored = FakeStore.data[REGISTRY_KEY]["networks"][network_registry_key(NET_KEY_HEX)]
+    stored = FakeStore.data[REGISTRY_KEY]["networks"][network_id_hex(NET_KEY_HEX)]
     assert stored == {str(SRC): SEQ_MAX}

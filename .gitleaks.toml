@@ -22,8 +22,8 @@ id = "bt-mesh-key-assignment"
 description = "BT Mesh NetKey / AppKey / DevKey assigned to a named variable or JSON field"
 # Matches:
 #   network_key = "00112233445566778899AABBCCDDEEFF"
-#   "netKey": "311B…CB3"
-#   APP_KEY_HEX = "7ABE…949"
+#   "netKey": "0011…EFF"
+#   APP_KEY_HEX = "FFEE…100"
 #   deviceKey = "aaaa…"
 regex = '''(?i)(net[-_]?key|app[-_]?key|dev(?:ice)?[-_]?key|network[-_]?key)(?:_hex)?["\s]*[:=]["\s]*["']?([0-9a-f]{32})["']?'''
 secretGroup = 2
@@ -32,7 +32,7 @@ tags = ["bt-mesh", "crypto"]
 [[rules]]
 id = "bt-mesh-connect-export-key"
 description = "Raw .connect JSON field carrying a 32-hex key"
-# Matches { "key": "311B…CB3" } inside netKeys[]/appKeys[] lists.
+# Matches { "key": "0011…EFF" } inside netKeys[]/appKeys[] lists.
 regex = '''"key"\s*:\s*"([0-9a-f]{32})"'''
 secretGroup = 1
 tags = ["bt-mesh", "crypto"]

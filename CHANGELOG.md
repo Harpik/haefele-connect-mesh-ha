@@ -6,8 +6,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Locks, lifts and motors are no longer added as lights.** They obey on/off
+  like a relay, so they became an on/off light, and "turn on all the lights"
+  would have opened a door. An on/off device of a type the integration does
+  not know is left out as well. If an existing entry has on/off lights, whose
+  type earlier releases did not store, Home Assistant shows a notice asking
+  for a **Reconfigure** with a new export.
+- **Recorded remote presses are ignored.** A press captured over the air and
+  sent again later was accepted as a new one, and ran the automations
+  listening to it. Its sequence number is now checked against the last one
+  heard from that control. The number is kept in memory: after a restart the
+  first press of each control is taken as it comes. A warning in the log says
+  so if a remote that was reset gets ignored; reloading the integration
+  clears it.
+- **The entry's unique ID gave away half of the network key.** It is now the
+  Network ID, which every proxy advertises anyway. Existing entries are
+  migrated; releases before this one still load them.
+
+### Fixed
+
+- **A light no longer goes back to its old state right after a command.** The
+  answer to a state request sent before the command could arrive after it, and
+  the light showed, for example, "on" for a whole poll cycle (15 s) after
+  being turned off. States that arrive while a command is on its way or in the
+  1.5 s after it are not applied; then the light is asked for its state, which
+  also reveals a command that got lost. While a light is fading, the state
+  shown is the one it is going to, or the level it has at that moment if
+  somebody is holding the ring of a remote. RGB lights do not report where they
+  are going, so after a command they are asked again until they stop, for
+  about 10 s at most.
+- **Turning a light on without a brightness goes back to the level it had**,
+  instead of always 100 %. It sends a plain "on", like the centre button of
+  the remote, so a light with a default level set goes to that one. If an
+  automation or script counted on 100 %, set the brightness in it. Entries
+  created by an earlier version do not know which of their devices take a
+  plain "on" safely, so until a **Reconfigure** they send the last brightness
+  Home Assistant saw.
+- **Brightness and colour changed outside Home Assistant show up on dimmable
+  and RGB lights.** They were only asked whether they were on.
+- **Remote triggers keep working in Home Assistant 2027.8**, which removes the
+  device lookup they used. Until then it logged a warning.
+- **Gateways, wall and furniture switches and sensors no longer appear as
+  lights that do nothing.** The diagnostics list what was left out, and why,
+  under `skipped`.
+- **A Mesh Box takes its kind of light from its first output**, the one it
+  controls, and not from the richest of all its outputs.
+- **Adding the same network twice says it is already configured** instead of
+  "Unexpected error".
+- **Lights that are no longer in the export can be deleted** from their device
+  page, as remotes already could.
+- **Diagnostics say which product each light is.** That field was always empty.
+
+### Changed
+
+- **Home Assistant 2024.11 is the minimum version.** It was already needed for
+  *Reconfigure*.
+
 ### Documentation
 
+- README: which Häfele devices work, by article number; how to export the
+  network with the current app; a warning that the `.connect` file contains
+  the keys of the network, also in the bug report form.
 - The integration is now in the HACS default catalog. The README installs it
   by searching in HACS / the Marketplace instead of adding a custom
   repository, and the badge says "HACS Default".
