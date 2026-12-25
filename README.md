@@ -12,7 +12,8 @@ Home Assistant itself plays the role of a BT Mesh **GATT Proxy client**. It conn
 
 - 🔵 Native BLE via Home Assistant's `bluetooth` integration
 - 📡 **ESPHome Bluetooth Proxy compatible** — extend range without extra software
-- 💡 On/Off, brightness, color temperature (Tunable White), hue/saturation (RGB, experimental)
+- 💡 On/Off, brightness, color temperature (Tunable White), hue/saturation (RGB)
+- 🔀 One light per output on Mesh Boxes with several outputs
 - 🔁 Automatic reconnection with `bleak-retry-connector` — immediate retry on disconnect, plus a 60 s heartbeat that also catches a link that stays open but no longer carries anything, and reconnects through another proxy
 - 🎛️ **Physical remote changes are reflected in HA** — the coordinator polls every light every 15 s so wall-switch / Häfele-app presses show up in HA within seconds
 - 💾 Persistent BT Mesh sequence numbers and IV Index (survives HA restarts — no replay risk)
@@ -106,7 +107,7 @@ If you add / rename / remove lights in the Häfele app later, export a new `.con
 | Mesh Box, 1 channel, tunable white | | ✅ |
 | Mesh Box, mono | | ✅ |
 | Mesh Box, RGB | e.g. 850.00.959 | ✅ reported by a user |
-| Mesh Box with several outputs (4 and 6 channels) | 850.00.042, .043, .910, .920, .921 | 🧪 one light per output |
+| Mesh Box with several outputs, of the same or different kinds | 850.00.042, .043, .910, .920, .921 | 🧪 one light per output |
 | Nimbus Q Four, Q Classic, Modul Q, ZEN, OneCable | 833.67.760–764, .773, .996 | 🧪 |
 | Nimbus Lighting Pad Lounge | 833.67.256 | 🧪 both lights, if the export lists them |
 | 2-channel interface (230 V relay) | 850.00.046 | 🧪 on/off, shown as a light |
@@ -116,11 +117,11 @@ If you add / rename / remove lights in the Häfele app later, export a new `.con
 | Wall and furniture switches, battery interface, kinetic switches, motion sensors, gateway | 850.00.041, .047, .951–.954 | ❌ no entities (they keep working with your lights) |
 | Electric locks, lifts, motors | | ❌ on purpose, see below |
 
-The `.connect` export says what each device is: its Bluetooth Mesh models give the kind of light (tunable white, RGB, dimmable, on/off), and its type tells lights, relays and sockets from the rest. **Locks, lifts and motors also obey on/off, but they are never added**: as a light, "turn on all the lights" would open a door. An on/off device of a type the integration does not know is left out too. The integration's diagnostics list everything that was left out under `skipped`, with the reason; if yours should work, please open an issue with them.
+The `.connect` export says what each device is: its Bluetooth Mesh models give the kind of light (tunable white, RGB, dimmable, on/off), and its type tells lights, relays and sockets from the rest. **Locks, lifts and motors also obey on/off, but they are never added**: as a light, "turn on all the lights" would open a door. An on/off device of a type the integration does not know is left out too. This goes for every output of a Mesh Box. The integration's diagnostics list the devices and outputs left out under `skipped`, with the reason; if yours should work, please open an issue with them.
 
 RGB uses the standard BT Mesh **Light HSL** messages, with the same meaning of brightness and colour as the Häfele app. A user has confirmed that it works on Mesh Boxes; if yours does not behave, please open an issue.
 
-A **Mesh Box with several outputs** is one device with a light for each output that is a light. The first one goes by the name of the box, and the others add the name the output has in the Häfele app. If the integration was set up before 0.6.0, run a **Reconfigure** with a new export to get the other outputs; the light you already have keeps its entity, name and history.
+A **Mesh Box with several outputs** is one device with a light for each output that is a light. The first one goes by the name of the box, and the others add the name the output has in the Häfele app. If the integration was set up before 0.6.0, run a **Reconfigure** with a new export to get the other outputs; the light you already have keeps its entity, name and history. If you later remove an output in the app, its light stays as unavailable after the Reconfigure: delete that entity by hand.
 
 ### Häfele remotes
 
@@ -165,7 +166,7 @@ A press that was recorded over the air and is sent again later is ignored, becau
 - The 24-bit SEQ counter is never allowed to wrap. When the active source address gets close to the end of its SEQ space, the integration switches to a fresh, never-used source address (skipping every node, the provisioner and previously used addresses, and preferring addresses outside the provisioning app's allocated unicast range so a future light can never take it; new entries start outside that range too) and logs a warning. The switch is persisted and survives restarts.
 - Commands are built as BT Mesh Network PDUs (encrypted with AES-CCM, obfuscated with AES-ECB) and sent over the Mesh Proxy PDU bearer (spec § 6.6.2).
 - An immediate reconnect is attempted whenever the BLE link drops; a 60 s heartbeat also verifies connectivity as a safety net.
-- An open link is not taken as a working one. Only a light's reply to one of the integration's own state requests proves the link works both ways. A state a light publishes on its own (wall switch, Häfele app) or a remote press only proves the mesh is heard. If no light has replied for 90 s, the heartbeat asks up to three lights for their state. If none answers, the lights go unavailable, the link is dropped and the integration reconnects, trying the other proxies first. The lights come back as soon as one replies. Forced reconnects that keep failing are spaced out up to 15 minutes, and three within 30 minutes raise a persistent notification.
+- An open link is not taken as a working one. Only a light's reply to one of the integration's own state requests proves the link works both ways. A state a light publishes on its own (wall switch, Häfele app) or a remote press only proves the mesh is heard. If no light has replied for 90 s, the heartbeat asks up to three lights for their state, each in a different box. If none answers, the lights go unavailable, the link is dropped and the integration reconnects, trying the other proxies first. The lights come back as soon as one replies. Forced reconnects that keep failing are spaced out up to 15 minutes, and three within 30 minutes raise a persistent notification.
 - Every 15 s the coordinator asks each light for the one status that carries all of its state (CTL, HSL, Lightness or On/Off, depending on the light), so changes made with the physical remote or the Häfele app are reflected in HA, brightness and colour included.
 - Commands are not acknowledged by the mesh. 1.5 s after a command the light is asked for its state, and until then older states are not applied: an answer that was already on its way would undo the command on screen. One reading is enough, except for an RGB light that is still fading: it does not report where it is going, so it is asked again until it stops, for about 10 s at most.
 - Turning a light on without giving a brightness sends a plain "on", like the centre button of the remote: the light goes back to the level it had, or to its default level if it has one set. Entries created before 0.5.4 need one **Reconfigure** for this; until then the last brightness Home Assistant saw is sent.
@@ -232,6 +233,7 @@ CI runs `tests/` on Python 3.12, 3.13 and 3.14 and `tests_ha/` on 3.14, `ruff` a
 - [x] **Brand logo/icon** (bundled in `custom_components/haefele_mesh/brand/`; served locally on HA 2026.3+ via the [Brands Proxy API](https://developers.home-assistant.io/blog/2026/02/24/brands-proxy-api))
 - [x] **RGB light support** (standard Light HSL Set opcode `0x8277`; confirmed by a user on Mesh Boxes)
 - [x] **Capability tiers** — tunable-white, dimmable, RGB, on-off-only, auto-detected from the `.connect` export
+- [x] **One light per output** on Mesh Boxes with several outputs (0.6.0)
 - [x] **Reconfigure flow** — re-import an updated `.connect` without losing mesh state (SEQ, IV Index)
 - [x] **Downloadable diagnostics** with redacted keys (Settings → Devices & Services → ⋮ → Download diagnostics)
 - [x] **Immediate auto-reconnect** on unsolicited BLE disconnect (no more 60 s heartbeat wait)
