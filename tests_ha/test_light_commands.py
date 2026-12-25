@@ -311,3 +311,26 @@ def test_the_dimmest_level_is_not_shown_as_zero(clock):
     entity, _proxy = make("dimmable")
     entity._on_status(OP_LIGHTNESS_STATUS, struct.pack("<H", 1))
     assert (entity.is_on, entity.brightness) == (True, 1)
+
+
+# ---------------------------------------------------------------------------
+# Outputs of a Mesh Box
+# ---------------------------------------------------------------------------
+
+
+def test_the_outputs_of_a_box_are_lights_of_one_device():
+    box = {"name": "Box", "mac": "AA:BB:CC:DD:EE:01", "device_type": "dimmable", "type": "x"}
+    coordinator = Coordinator()
+    first = HaefeleLight(coordinator, {**box, "unicast": 0x1D, "element": 0, "output": ""})
+    second = HaefeleLight(coordinator, {
+        **box, "unicast": 0x1F, "element": 2, "output": "Monochroom 2", "device_type": "rgb"})
+    imported_before = HaefeleLight(coordinator, {**box, "unicast": 0x1D})
+
+    # The one that was already there keeps its ID and goes by the box's name.
+    assert first.unique_id == imported_before.unique_id == "aabbccddee01_light"
+    assert first.name is imported_before.name is None
+    assert (second.unique_id, second.name) == ("aabbccddee01_light_2", "Monochroom 2")
+    assert first.device_info.identifiers == second.device_info.identifiers
+    # The device says what its first output is, whichever is added last.
+    assert first.device_info.model == "Connect Mesh Dimmable"
+    assert second.device_info.model != "Connect Mesh RGB"

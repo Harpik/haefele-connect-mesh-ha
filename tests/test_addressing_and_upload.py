@@ -218,3 +218,38 @@ def test_adding_the_same_network_twice_aborts_instead_of_showing_an_error():
     ):
         with pytest.raises(_Abort):
             _submit(flow)
+
+
+# ---------------------------------------------------------------------------
+# config_flow: what a Reconfigure says will change
+# ---------------------------------------------------------------------------
+
+
+def _reconfigure_summary(old, new):
+    flow = cf.HaefeleConfigFlow.__new__(cf.HaefeleConfigFlow)
+    flow._reconfigure_entry = types.SimpleNamespace(data={"nodes": old})
+    flow._parsed_config = {"nodes": new}
+    flow.async_show_form = lambda **kw: kw["description_placeholders"]
+    shown = asyncio.run(flow.async_step_reconfigure_confirm())
+    return [shown[k] for k in (
+        "kept_count", "added_count", "added_list", "removed_count", "removed_list")]
+
+
+def test_a_reconfigure_lists_the_outputs_of_a_box_one_by_one():
+    box = {"name": "Box", "mac": "AA:BB:CC:DD:EE:01"}
+    first = {**box, "unicast": 0x1D, "element": 0, "output": ""}
+    second = {**box, "unicast": 0x1F, "element": 2, "output": "Monochroom 2"}
+    imported_before = {**box, "unicast": 0x1D}  # up to 0.5.4: no "element"
+    assert _reconfigure_summary([imported_before], [first, second]) == [
+        "1", "1", "Box Monochroom 2", "0", "—"]
+    assert _reconfigure_summary([first, second], [first]) == [
+        "1", "0", "—", "1", "Box Monochroom 2"]
+
+
+def test_the_confirmation_of_a_new_entry_names_every_output():
+    flow = cf.HaefeleConfigFlow.__new__(cf.HaefeleConfigFlow)
+    flow._parsed_config = {"nodes": [
+        {"name": "Box", "output": ""}, {"name": "Box", "output": "Shelf"}]}
+    flow.async_show_form = lambda **kw: kw["description_placeholders"]
+    shown = asyncio.run(flow.async_step_confirm())
+    assert (shown["node_count"], shown["node_names"]) == ("2", "Box, Box Shelf")

@@ -80,7 +80,7 @@ Restart Home Assistant.
 2. Provide your `.connect` export in either of these two ways:
    - **Upload `.connect` file** — recommended, just attach the file you exported from the Häfele Connect app
    - **…or paste file contents** — fallback for when the file picker isn't convenient (e.g. mobile browsers), open the export in a text editor and paste the full JSON
-3. Confirm discovered devices — one HA device per light is created
+3. Confirm discovered devices — one HA device per light or Mesh Box is created, with one light per output
 
 HA picks the Bluetooth adapter automatically via the core `bluetooth` integration (configure the preferred adapter there if you have more than one).
 
@@ -104,10 +104,11 @@ If you add / rename / remove lights in the Häfele app later, export a new `.con
 | Device | Article no. | Status |
 |---|---|---|
 | Mesh Box, 1 channel, tunable white | | ✅ |
-| Mesh Box, 1 channel, mono or RGB | e.g. 850.00.959 (RGB) | 🧪 |
-| Mesh Box with several outputs (4 and 6 channels) | 850.00.042, .043, .910, .920, .921 | ⚠️ only the first output for now |
+| Mesh Box, mono | | ✅ |
+| Mesh Box, RGB | e.g. 850.00.959 | ✅ reported by a user |
+| Mesh Box with several outputs (4 and 6 channels) | 850.00.042, .043, .910, .920, .921 | 🧪 one light per output |
 | Nimbus Q Four, Q Classic, Modul Q, ZEN, OneCable | 833.67.760–764, .773, .996 | 🧪 |
-| Nimbus Lighting Pad Lounge | 833.67.256 | ⚠️ only one of its two lights |
+| Nimbus Lighting Pad Lounge | 833.67.256 | 🧪 both lights, if the export lists them |
 | 2-channel interface (230 V relay) | 850.00.046 | 🧪 on/off, shown as a light |
 | LEDVANCE SMART+ and JUNG HOME sockets | | 🧪 on/off, shown as a light |
 | Remote Control (6 channels) | 850.00.040 | ✅ [events and modes](#häfele-remotes) |
@@ -117,7 +118,9 @@ If you add / rename / remove lights in the Häfele app later, export a new `.con
 
 The `.connect` export says what each device is: its Bluetooth Mesh models give the kind of light (tunable white, RGB, dimmable, on/off), and its type tells lights, relays and sockets from the rest. **Locks, lifts and motors also obey on/off, but they are never added**: as a light, "turn on all the lights" would open a door. An on/off device of a type the integration does not know is left out too. The integration's diagnostics list everything that was left out under `skipped`, with the reason; if yours should work, please open an issue with them.
 
-RGB uses the standard BT Mesh **Light HSL** messages, with the same meaning of brightness and colour as the Häfele app. It has not been tried on real hardware yet: if you have an RGB device, please tell us how it goes.
+RGB uses the standard BT Mesh **Light HSL** messages, with the same meaning of brightness and colour as the Häfele app. A user has confirmed that it works on Mesh Boxes; if yours does not behave, please open an issue.
+
+A **Mesh Box with several outputs** is one device with a light for each output that is a light. The first one goes by the name of the box, and the others add the name the output has in the Häfele app. If the integration was set up before 0.6.0, run a **Reconfigure** with a new export to get the other outputs; the light you already have keeps its entity, name and history.
 
 ### Häfele remotes
 
@@ -157,7 +160,7 @@ A press that was recorded over the air and is sent again later is ignored, becau
 ## How it works
 
 - `.connect` is parsed as Bluetooth Mesh CDB JSON with Häfele extensions (`tos_node`, `tos_devices`).
-- Each light becomes a `light` entity inside an HA device keyed on MAC.
+- Each light becomes a `light` entity inside an HA device keyed on MAC. The outputs of a Mesh Box share its device; each has its own mesh address, taken from `tos_devices`.
 - The coordinator keeps **one** GATT connection open to a functional mesh proxy node and maintains a per-source BT Mesh sequence counter (and last-seen IV Index) persisted per config entry in `.storage/haefele_mesh_seq_<entry_id>` (entries created before 0.4.5 also keep the shared `.storage/haefele_mesh_seq` up to date, so downgrading stays safe). The counter is written in blocks of 256 (the stored value is a ceiling, always ahead of the last SEQ sent), so an unclean shutdown never rewinds it. Removing the integration moves those counters to `.storage/haefele_mesh_retired_src` (per network, by Network ID), so adding the same network again resumes above them instead of being ignored by the lights as a replay.
 - The 24-bit SEQ counter is never allowed to wrap. When the active source address gets close to the end of its SEQ space, the integration switches to a fresh, never-used source address (skipping every node, the provisioner and previously used addresses, and preferring addresses outside the provisioning app's allocated unicast range so a future light can never take it; new entries start outside that range too) and logs a warning. The switch is persisted and survives restarts.
 - Commands are built as BT Mesh Network PDUs (encrypted with AES-CCM, obfuscated with AES-ECB) and sent over the Mesh Proxy PDU bearer (spec § 6.6.2).
@@ -227,7 +230,7 @@ CI runs `tests/` on Python 3.12, 3.13 and 3.14 and `tests_ha/` on 3.14, `ruff` a
 ### Shipped
 
 - [x] **Brand logo/icon** (bundled in `custom_components/haefele_mesh/brand/`; served locally on HA 2026.3+ via the [Brands Proxy API](https://developers.home-assistant.io/blog/2026/02/24/brands-proxy-api))
-- [x] **RGB light support** (experimental — standard Light HSL Set opcode `0x8277`; needs real-hardware validation, please open an issue with diagnostics if it doesn't drive your fixture)
+- [x] **RGB light support** (standard Light HSL Set opcode `0x8277`; confirmed by a user on Mesh Boxes)
 - [x] **Capability tiers** — tunable-white, dimmable, RGB, on-off-only, auto-detected from the `.connect` export
 - [x] **Reconfigure flow** — re-import an updated `.connect` without losing mesh state (SEQ, IV Index)
 - [x] **Downloadable diagnostics** with redacted keys (Settings → Devices & Services → ⋮ → Download diagnostics)
@@ -238,7 +241,7 @@ CI runs `tests/` on Python 3.12, 3.13 and 3.14 and `tests_ha/` on 3.14, `ruff` a
 
 ### Next up
 
-- [ ] **One light per output** on Mesh Boxes with several outputs, and relays and sockets as switches
+- [ ] **Relays and sockets as switches** instead of lights
 - [ ] **Exports made on an iPhone** — they bring an address that is not the Bluetooth MAC and may change
 - [ ] **React at once to any control** (Häfele app, wall switches, sensors), not only to the remote
 - [ ] **Häfele groups and scenes** as entities, and smooth transitions

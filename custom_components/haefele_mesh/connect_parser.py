@@ -117,37 +117,69 @@ def _tos_devices(node: dict[str, Any]) -> list[dict[str, Any]]:
     return [d for d in devices if isinstance(d, dict)] if isinstance(devices, list) else []
 
 
-def _first_output(node: dict[str, Any], node_type: str, unicast: int) -> dict[str, Any]:
-    """The tos_devices entry for what a command to ``unicast`` reaches.
+def _outputs(
+    node: dict[str, Any], node_type: str, unicast: int,
+) -> list[tuple[int, dict[str, Any], list[Any]]]:
+    """What each address of a node drives: (element, tos_devices entry, elements).
 
     A Mesh Box lists itself first and then one entry per configured output,
     each with its own meshAddress; the first output shares the box's address.
-    Luminaires and relays only list themselves.
+    Luminaires and relays only list themselves. The elements of an output end
+    where the next entry starts: without that, a box with a relay on its first
+    output and a colour strip on the second would pass for a colour light.
     """
     devices = _tos_devices(node)
-    here = [d for d in devices if _parse_unicast(d.get("meshAddress", unicast)) == unicast]
-    outputs = [d for d in here if d.get("type") and d.get("type") != node_type]
-    return (outputs or here or devices or [{}])[0]
-
-
-def _first_output_models(node: dict[str, Any], unicast: int) -> list[Any]:
-    """Models of the first output: its elements end where the next entry starts.
-
-    Without this a box with a relay on its first output and a colour strip
-    on the second would pass for a colour light.
-    """
     elements = node.get("elements")
-    if not isinstance(elements, list):
-        return []
-    starts = [
-        address - unicast for d in _tos_devices(node)
-        if (address := _parse_unicast(d.get("meshAddress"))) > unicast
+    elements = elements if isinstance(elements, list) else []
+    entries: dict[int, list[dict[str, Any]]] = {}
+    for device in devices:
+        address = _parse_unicast(device.get("meshAddress", unicast))
+        entries.setdefault(address - unicast, []).append(device)
+    # An address outside the node is not one of its outputs.
+    starts = sorted(o for o in entries if 0 < o < len(elements))
+
+    here = entries.get(0, [])
+    itself = [d for d in here if d.get("type") and d.get("type") != node_type]
+    first = (itself or here or devices or [{}])[0]
+    ends = [*starts, len(elements)]
+    return [(0, first, elements[:ends[0]])] + [
+        (start, entries[start][0], elements[start:end])
+        for start, end in zip(starts, ends[1:], strict=True)
     ]
+
+
+def _models_of(elements: list[Any]) -> list[Any]:
     models: list[Any] = []
-    for element in elements[:min(starts, default=len(elements))]:
+    for element in elements:
         if isinstance(element, dict) and isinstance(element.get("models"), list):
             models.extend(element["models"])
     return models
+
+
+def _groups_of(models: list[Any]) -> list[int]:
+    """Group addresses the models are subscribed to."""
+    groups: list[int] = []
+    for model in models:
+        subs = model.get("subscribe") if isinstance(model, dict) else None
+        for sub in subs if isinstance(subs, list) else []:
+            address = _parse_unicast(sub)
+            if address >= 0xC000 and address not in groups:
+                groups.append(address)
+    return groups
+
+
+def light_key(node_cfg: dict[str, Any]) -> str:
+    """What tells one light from another: its box's MAC and the output."""
+    mac = (node_cfg.get("mac") or "").upper()
+    element = node_cfg.get("element") or 0
+    return f"{mac}-{element}" if mac and element else mac
+
+
+def light_label(node_cfg: dict[str, Any]) -> str:
+    """The light's name in lists: that of the box, plus that of a further output."""
+    name = str(node_cfg.get("name") or light_key(node_cfg))
+    output = node_cfg.get("output")
+    return f"{name} {output}" if output else name
 
 
 def _type_kind(device_type: str) -> str | None:
@@ -267,21 +299,24 @@ def parse_connect_file(content: str) -> dict:
             "provisioner_address": int,
             "allocated_unicast_ranges": [[low, high]],
             "reserved_unicasts": [{"unicast": int, "elements": int}],
+            # One per light: a Mesh Box has one for each output that is a light.
             "nodes": [
                 {
-                    "name": str,
+                    "name": str,  # of the box or luminaire
                     "uuid": str,
                     "mac": str,
-                    "unicast": int,
+                    "unicast": int,  # of the output
+                    "element": int,  # output's address minus the node's
+                    "output": str,  # name of the output, "" for the first
                     "device_key": str,
                     "groups": [int],
                     "device_type": str,
-                    "type": str,  # vendor type of the first output
+                    "type": str,  # vendor type of the output
                     "node_type": str,  # vendor type of the box or luminaire
                     "firmware": str,
                 }
             ],
-            # Nodes that get no light entity, remotes aside.
+            # Outputs and nodes that get no light entity, remotes aside.
             "skipped": [
                 {"name": str, "type": str, "node_type": str, "unicast": int, "reason": str}
             ]
@@ -418,64 +453,54 @@ def parse_connect_file(content: str) -> dict:
         if node_type.lower().startswith("com.haefele.remote"):
             continue  # _parse_remotes describes them
 
-        output = _first_output(node, node_type, unicast)
-        output_type = output.get("type")
-        if not isinstance(output_type, str) or not output_type:
-            output_type = node_type
-        device_type, reason = _light_type(
-            output_type, _first_output_models(node, unicast), name,
-        )
-        if device_type is None:
-            _LOGGER.info("Not adding %s (%s) as a light: %s", name, output_type, reason)
-            skipped.append({
-                "name": str(output.get("name") or name).strip(),
-                "type": output_type,
-                "node_type": node_type,
-                "unicast": unicast,
-                "reason": reason,
-            })
-            continue
-
         # Fallback MAC: not in tos_node (shouldn't happen, but be safe)
         if not mac:
             mac = node.get("macAddress") or ""
 
-        # --- Group addresses from element subscriptions ---
-        groups = []
-        elements = node.get("elements", [])
-        if isinstance(elements, list):
-            for element in elements:
-                if not isinstance(element, dict):
-                    continue
-                models = element.get("models", [])
-                if not isinstance(models, list):
-                    continue
-                for model in models:
-                    if not isinstance(model, dict):
-                        continue
-                    subs = model.get("subscribe", [])
-                    if not isinstance(subs, list):
-                        continue
-                    for sub in subs:
-                        try:
-                            addr = int(sub, 16) if isinstance(sub, str) else int(sub)
-                            if addr >= 0xC000 and addr not in groups:
-                                groups.append(addr)
-                        except (ValueError, TypeError):
-                            pass
+        for index, (element, output, elements) in enumerate(
+            _outputs(node, node_type, unicast), start=1,
+        ):
+            models = _models_of(elements)
+            output_type = output.get("type")
+            if not isinstance(output_type, str) or not output_type:
+                output_type = node_type
+            output_name = str(output.get("name") or "").strip()
+            device_type, reason = _light_type(output_type, models, name)
+            if (
+                element and device_type is not None
+                and detect_device_type_from_models(models) == "unknown"
+            ):
+                # Guessing by type is for exports without models. The further
+                # entries of a node are also its wired sensors and switches.
+                device_type, reason = None, SKIP_UNKNOWN
+            if device_type is None:
+                _LOGGER.info(
+                    "Not adding %s (%s) as a light: %s", output_name or name, output_type, reason,
+                )
+                skipped.append({
+                    "name": output_name or name,
+                    "type": output_type,
+                    "node_type": node_type,
+                    "unicast": unicast + element,
+                    "reason": reason,
+                })
+                continue
 
-        nodes.append({
-            "name": name,
-            "uuid": uuid,
-            "mac": mac,
-            "unicast": unicast,
-            "device_key": _normalize_hex_key(device_key) if device_key else "",
-            "groups": groups,
-            "device_type": device_type,
-            "type": output_type,
-            "node_type": node_type,
-            "firmware": firmware,
-        })
+            nodes.append({
+                "name": name,
+                "uuid": uuid,
+                "mac": mac,
+                "unicast": unicast + element,
+                "element": element,
+                # The first output goes by the name of the box, as always.
+                "output": (output_name or f"Output {index}") if element else "",
+                "device_key": _normalize_hex_key(device_key) if device_key else "",
+                "groups": _groups_of(models),
+                "device_type": device_type,
+                "type": output_type,
+                "node_type": node_type,
+                "firmware": firmware,
+            })
 
     if not nodes:
         raise ValueError(

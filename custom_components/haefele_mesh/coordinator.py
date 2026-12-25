@@ -822,9 +822,10 @@ class HaefeleCoordinator(DataUpdateCoordinator):
             message_handler=self._dispatch_status,
             reconnect_callback=self._on_proxy_reconnect,
         )
-        self.proxy.set_candidates([
+        # Once per box, however many outputs it has.
+        self.proxy.set_candidates(list(dict.fromkeys(
             (n["mac"], n["name"]) for n in self._nodes_cfg if n.get("mac")
-        ])
+        )))
         self.proxy.set_filter_addresses(self._filter_addresses())
 
         ok = await self.proxy.connect_any()
@@ -994,10 +995,14 @@ class HaefeleCoordinator(DataUpdateCoordinator):
         if self.proxy is None or not self.proxy.is_connected:
             return False
         generation = self.proxy.link_generation
-        targets = [
-            n["unicast"] & 0xFFFF for n in self._nodes_cfg
-            if isinstance(n.get("unicast"), int)
-        ][:LINK_PROBE_MAX_NODES]
+        # One light per box: a single box without power must not use up all
+        # the tries and pass for a stuck link.
+        by_box: dict[int, int] = {}
+        for n in self._nodes_cfg:
+            if isinstance(n.get("unicast"), int):
+                box = n["unicast"] - (n.get("element") or 0)
+                by_box.setdefault(box, n["unicast"] & 0xFFFF)
+        targets = list(by_box.values())[:LINK_PROBE_MAX_NODES]
         if not targets:
             return True  # nothing to ask, nothing to judge the link by
         loop = asyncio.get_running_loop()
