@@ -360,6 +360,37 @@ def test_one_light_off_at_the_wall_does_not_drop_the_link(clock):
     assert _available(result) == {True}
 
 
+def test_a_box_without_power_does_not_use_up_all_the_tries(clock):
+    """Three outputs of one box are one try: the lamp after it must be asked."""
+    async def scenario():
+        box = [{"name": "Box", "mac": "AA:00:00:00:00:01", "unicast": 0x10 + e, "element": e,
+                "device_type": "dimmable"} for e in (0, 2, 4)]
+        lamp = {"name": "Lamp", "mac": "AA:00:00:00:00:02", "unicast": 0x20, "device_type": "dimmable"}
+        c, proxy = await _started()
+        c._nodes_cfg = [*box, lamp]
+        proxy.gets.clear()
+        await c._probe_link()
+        return proxy.gets
+
+    assert asyncio.run(scenario()) == [0x10, 0x20]
+
+
+def test_a_box_is_one_proxy_candidate_however_many_outputs(clock, monkeypatch):
+    seen = []
+    monkeypatch.setattr(MeshProxy, "set_candidates", lambda self, c: seen.append(c))
+
+    async def scenario():
+        config = _config()
+        box = {"name": "Box", "mac": "AA:00:00:00:00:01", "device_type": "dimmable"}
+        config["nodes"] = [{**box, "unicast": 0x10, "element": 0}, {**box, "unicast": 0x12, "element": 2}]
+        c = Coordinator(None, config)
+        await c.async_setup()
+        await c.async_shutdown()
+
+    asyncio.run(scenario())
+    assert seen == [[("AA:00:00:00:00:01", "Box")]]
+
+
 def test_remote_frames_do_not_count_as_a_working_link(clock):
     """Hearing a remote proves we receive, not that the mesh hears us."""
 

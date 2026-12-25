@@ -6,6 +6,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Every output of a Mesh Box is a light.** Only the first one was added, so a
+  box with two white channels showed a single light (#25). The outputs of a box
+  are lights of one device: the first keeps its entity, name and history, and
+  the others are named after the output in the Häfele app. Each has its own
+  kind (white, tunable white, RGB) and groups. Locks, lifts and motors are left
+  out on any output. **Run a Reconfigure with a new export** to get them.
+
+### Changed
+
+- The stuck-link check asks one light per box. A single box without power could
+  have used up all its tries and passed for a stuck link.
+- `skipped` in the diagnostics also lists the switches and sensors wired to a
+  light, and the outputs that are not lights.
+
+- The log no longer warns that RGB control is experimental.
+
+### Documentation
+
+- RGB is confirmed to work on Mesh Boxes, by the author of #25.
+
 ## [0.5.4] — 2026-12-24
 
 ### Security
