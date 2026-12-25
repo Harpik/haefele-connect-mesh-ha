@@ -5,7 +5,7 @@ Supports four capability tiers, selected per node from
 `node_cfg["device_type"]` (populated by `connect_parser.py`):
 
     tunable_white  → on/off + brightness + color temp (CTL)
-    rgb            → on/off + brightness + hue/saturation (HSL)   [experimental]
+    rgb            → on/off + brightness + hue/saturation (HSL)
     dimmable       → on/off + brightness (Light Lightness)
     onoff / other  → on/off only (Generic OnOff)
 
@@ -156,9 +156,6 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
         # until this moment (time.monotonic()) afterwards.
         self._commands_in_flight = 0
         self._settled_at = 0.0
-
-        # One-shot warning for the unverified RGB path.
-        self._rgb_warned = False
 
         self._unsub_status = None
 
@@ -405,14 +402,6 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
                     )
 
             elif self._capability == CAP_HS:
-                if not self._rgb_warned:
-                    _LOGGER.warning(
-                        "%s: using experimental HSL opcode (0x8277) for RGB control. "
-                        "If colour changes don't apply, please open an issue with a "
-                        "diagnostics dump — your device may use a vendor opcode.",
-                        self._name_for_log,
-                    )
-                    self._rgb_warned = True
                 set_hsl = getattr(proxy, "set_hsl", None)
                 if set_hsl is None:
                     _LOGGER.error(

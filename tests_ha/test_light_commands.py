@@ -299,6 +299,13 @@ def test_an_rgb_light_still_fading_after_a_command_is_asked_again(clock, remaini
     assert entity.coordinator.read_backs == [UNICAST]
 
 
+def test_a_colour_change_logs_no_warning(clock, caplog):
+    entity, proxy = make("rgb")
+    run(entity.async_turn_on(hs_color=(120, 100), brightness=255))
+    assert [name for name, *_ in proxy.sent] == ["hsl"]
+    assert caplog.records == []
+
+
 def test_a_fade_nobody_asked_for_here_is_shown_as_it_goes(clock):
     """One started by a schedule of the Häfele app, for example."""
     entity, _proxy = make("rgb")
