@@ -117,6 +117,14 @@ def _tos_devices(node: dict[str, Any]) -> list[dict[str, Any]]:
     return [d for d in devices if isinstance(d, dict)] if isinstance(devices, list) else []
 
 
+def _entry_that_counts(entries: list[dict[str, Any]]) -> dict[str, Any]:
+    """The first entry at an address, unless another one there opens something."""
+    for entry in entries:
+        if _type_kind(str(entry.get("type") or "")) == "actuator":
+            return entry
+    return entries[0]
+
+
 def _outputs(
     node: dict[str, Any], node_type: str, unicast: int,
 ) -> list[tuple[int, dict[str, Any], list[Any]]]:
@@ -140,10 +148,10 @@ def _outputs(
 
     here = entries.get(0, [])
     itself = [d for d in here if d.get("type") and d.get("type") != node_type]
-    first = (itself or here or devices or [{}])[0]
+    first = _entry_that_counts(itself or here or devices or [{}])
     ends = [*starts, len(elements)]
     return [(0, first, elements[:ends[0]])] + [
-        (start, entries[start][0], elements[start:end])
+        (start, _entry_that_counts(entries[start]), elements[start:end])
         for start, end in zip(starts, ends[1:], strict=True)
     ]
 

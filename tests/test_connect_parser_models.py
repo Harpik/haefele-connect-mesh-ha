@@ -413,6 +413,17 @@ def test_a_lock_is_left_out_on_any_output():
     ]
 
 
+@pytest.mark.parametrize("element", [0, 2])
+def test_a_lock_that_shares_an_address_with_a_light_wins(element):
+    # Not seen in any export; if it happens, better no light than an open door.
+    nodes, skipped = _parse(_node(
+        0x01, BOX, [[*FOUNDATION, *WHITE], ["130F"], WHITE],
+        [("com.haefele.led.white", "Shelf", element), ("com.haefele.pushlock", "Door", element)],
+    ))
+    assert 0x01 + element not in [n["unicast"] for n in nodes]
+    assert ("Door", "actuator") in [(s["name"], s["reason"]) for s in skipped]
+
+
 @pytest.mark.parametrize(("entry_type", "models", "reason"), [
     ("com.haefele.enocean.switch.double", CLIENTS, "control"),
     ("com.haefele.dimmer", CLIENTS, "control"),  # sensor on a cable
