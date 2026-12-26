@@ -107,7 +107,7 @@ If you add / rename / remove lights in the Häfele app later, export a new `.con
 | Mesh Box, 1 channel, tunable white | | ✅ |
 | Mesh Box, mono | | ✅ |
 | Mesh Box, RGB | e.g. 850.00.959 | ✅ reported by a user |
-| Mesh Box with several outputs, of the same or different kinds | 850.00.042, .043, .910, .920, .921 | 🧪 one light per output |
+| Mesh Box with several outputs, of the same or different kinds | 850.00.042, .043, .910, .920, .921 | ✅ 2 channels, reported by a user · 🧪 the rest; one light per output |
 | Nimbus Q Four, Q Classic, Modul Q, ZEN, OneCable | 833.67.760–764, .773, .996 | 🧪 |
 | Nimbus Lighting Pad Lounge | 833.67.256 | 🧪 both lights, if the export lists them |
 | 2-channel interface (230 V relay) | 850.00.046 | 🧪 on/off, shown as a light |

@@ -21,12 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   have used up all its tries and passed for a stuck link.
 - `skipped` in the diagnostics also lists the switches and sensors wired to a
   light, and the outputs that are not lights.
-
 - The log no longer warns that RGB control is experimental.
 
 ### Documentation
 
-- RGB is confirmed to work on Mesh Boxes, by the author of #25.
+- RGB and boxes with two channels are confirmed to work on real Mesh Boxes, by
+  the author of #25.
 
 ## [0.5.4] — 2026-12-24
 
