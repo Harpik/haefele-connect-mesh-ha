@@ -12,6 +12,8 @@ from connect_parser import (
     MODEL_LIGHT_HSL_SERVER,
     MODEL_LIGHT_LIGHTNESS_SERVER,
     detect_device_type_from_models,
+    light_key,
+    light_label,
     parse_connect_file,
 )
 
@@ -337,9 +339,10 @@ def test_the_first_output_decides_the_type_not_the_whole_box(first, models, expe
         0x01, BOX, [[*FOUNDATION, *models], ["130F"], RGB, ["130F"], ["130A"], ["130B"]],
         [(first, "First", 0), ("com.haefele.led.rgb.spot", "Second", 2)],
     )
-    ((node,), _skipped) = _parse(box)
+    ((node, second), _skipped) = _parse(box)
     assert node["device_type"] == expected
     assert (node["type"], node["node_type"]) == (first, BOX)
+    assert second["device_type"] == "rgb"
 
 
 def test_a_remote_is_not_listed_as_skipped():
@@ -354,3 +357,103 @@ def test_odd_tos_devices_do_not_break_the_import():
         node["tos_devices"] = odd
         ((parsed,), _skipped) = _parse(node)
         assert parsed["device_type"] == "dimmable"
+
+
+# ---------------------------------------------------------------------------
+# Mesh Boxes with several outputs: one light for each that is a light.
+# ---------------------------------------------------------------------------
+
+TUNABLE = ["1000", "1002", "1300", "1301", "1303", "1304"]
+
+
+def _outputs_of(nodes):
+    return [(n["unicast"], n["element"], n["output"], n["device_type"]) for n in nodes]
+
+
+def test_two_white_channels_are_two_lights():
+    """Issue #25: box at 0x001D with outputs at 0x001D and 0x001F."""
+    nodes, skipped = _parse(_node(
+        0x1D, BOX, [[*FOUNDATION, *WHITE], ["130F"], WHITE, ["130F"]],
+        [("com.haefele.led.white", "Monochroom 1", 0),
+         ("com.haefele.led.white", "Monochroom 2", 2)],
+    ))
+    assert skipped == []
+    assert _outputs_of(nodes) == [
+        (0x1D, 0, "", "dimmable"), (0x1F, 2, "Monochroom 2", "dimmable"),
+    ]
+    # Same box: same name, MAC and node; told apart by the output.
+    assert {(n["name"], n["mac"], n["uuid"]) for n in nodes} == {
+        ("itself", "AA:BB:CC:DD:EE:1D", "uuid-29"),
+    }
+    assert [light_key(n) for n in nodes] == ["AA:BB:CC:DD:EE:1D", "AA:BB:CC:DD:EE:1D-2"]
+    assert [light_label(n) for n in nodes] == ["itself", "itself Monochroom 2"]
+
+
+def test_each_output_has_its_own_kind_of_light():
+    nodes, _skipped = _parse(_node(
+        0x01, BOX,
+        [[*FOUNDATION, *TUNABLE], ["130F"], ["1306"], RGB, ["130F"], ["130A"], ["130B"], WHITE, ["130F"]],
+        [("com.haefele.led.multiwhite.spot", "A", 0), ("com.haefele.led.rgb.spot", "B", 3),
+         ("com.haefele.led.white", " ", 7)],
+    ))
+    assert _outputs_of(nodes) == [
+        (0x01, 0, "", "tunable_white"), (0x04, 3, "B", "rgb"), (0x08, 7, "Output 3", "dimmable"),
+    ]
+
+
+def test_a_lock_is_left_out_on_any_output():
+    lock_first = _node(0x01, BOX, [[*FOUNDATION, *ONOFF], WHITE, ["130F"]],
+                       [("com.haefele.pushlock", "Door", 0), ("com.haefele.led.white", "Shelf", 1)])
+    lock_second = _node(0x10, BOX, [[*FOUNDATION, *WHITE], ["130F"], ONOFF],
+                        [("com.haefele.led.white", "Shelf", 0), ("com.haefele.pushlock.5s", "Door", 2)])
+    nodes, skipped = _parse(lock_first, lock_second)
+    assert _outputs_of(nodes) == [(0x02, 1, "Shelf", "dimmable"), (0x10, 0, "", "dimmable")]
+    assert [(s["name"], s["unicast"], s["reason"]) for s in skipped] == [
+        ("Door", 0x01, "actuator"), ("Door", 0x12, "actuator"),
+    ]
+
+
+@pytest.mark.parametrize("element", [0, 2])
+def test_a_lock_that_shares_an_address_with_a_light_wins(element):
+    # Not seen in any export; if it happens, better no light than an open door.
+    nodes, skipped = _parse(_node(
+        0x01, BOX, [[*FOUNDATION, *WHITE], ["130F"], WHITE],
+        [("com.haefele.led.white", "Shelf", element), ("com.haefele.pushlock", "Door", element)],
+    ))
+    assert 0x01 + element not in [n["unicast"] for n in nodes]
+    assert ("Door", "actuator") in [(s["name"], s["reason"]) for s in skipped]
+
+
+@pytest.mark.parametrize(("entry_type", "models", "reason"), [
+    ("com.haefele.enocean.switch.double", CLIENTS, "control"),
+    ("com.haefele.dimmer", CLIENTS, "control"),  # sensor on a cable
+    # Without models there is nothing but a name to go by.
+    ("com.haefele.dimmer", [], "unknown"),
+])
+def test_a_switch_or_sensor_wired_to_a_lamp_is_not_a_light(entry_type, models, reason):
+    nodes, skipped = _parse(_node(
+        0x01, "de.nimbus.q.four.multiwhite", [[*FOUNDATION, *TUNABLE], ["130F"], ["1306"], models],
+        [(entry_type, "Wired", 3)],
+    ))
+    assert _outputs_of(nodes) == [(0x01, 0, "", "tunable_white")]
+    assert [(s["name"], s["unicast"], s["reason"]) for s in skipped] == [("Wired", 0x04, reason)]
+
+
+def test_an_address_outside_the_node_is_not_an_output():
+    nodes, skipped = _parse(_node(
+        0x05, BOX, [[*FOUNDATION, *WHITE], ["130F"]],
+        [("com.haefele.led.white", "A", 0), ("com.haefele.led.white", "B", 2),
+         ("com.haefele.led.white", "C", -1)],
+    ))
+    assert (_outputs_of(nodes), skipped) == ([(0x05, 0, "", "dimmable")], [])
+
+
+def test_each_output_has_its_own_groups():
+    # A remote press reads only the lights of its group.
+    box = _node(0x01, BOX, [[*FOUNDATION, *WHITE], ["130F"], WHITE, ["130F"]],
+                [("com.haefele.led.white", "A", 0), ("com.haefele.led.white", "B", 2)])
+    box["elements"][0]["models"][2]["subscribe"] = ["C001", "0005"]
+    box["elements"][1]["models"][0]["subscribe"] = ["C001", "C002"]
+    box["elements"][2]["models"][0]["subscribe"] = ["C003", "zz"]
+    nodes, _skipped = _parse(box)
+    assert [n["groups"] for n in nodes] == [[0xC001, 0xC002], [0xC003]]

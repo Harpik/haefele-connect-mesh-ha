@@ -212,6 +212,7 @@ def _nodes_snapshot(
         groups = node.get("groups") or []
         entry: dict[str, Any] = {
             "name": node.get("name"),
+            "output": node.get("output"),
             "mac": mac,
             "unicast": f"0x{unicast:04X}" if isinstance(unicast, int) else unicast,
             "groups": [

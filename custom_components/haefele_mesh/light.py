@@ -5,7 +5,7 @@ Supports four capability tiers, selected per node from
 `node_cfg["device_type"]` (populated by `connect_parser.py`):
 
     tunable_white  → on/off + brightness + color temp (CTL)
-    rgb            → on/off + brightness + hue/saturation (HSL)   [experimental]
+    rgb            → on/off + brightness + hue/saturation (HSL)
     dimmable       → on/off + brightness (Light Lightness)
     onoff / other  → on/off only (Generic OnOff)
 
@@ -35,6 +35,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .connect_parser import light_label
 from .const import (
     COMMAND_FADE_MAX,
     COMMAND_SETTLE,
@@ -119,7 +120,8 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
     """
 
     _attr_has_entity_name = True
-    _attr_name = None  # entity inherits the device name (single entity per device)
+    # The first output of a box, or a luminaire, inherits the device name.
+    _attr_name = None
 
     def __init__(
         self,
@@ -131,7 +133,7 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
         self._node_cfg = node_cfg
         self._unicast = node_cfg["unicast"]
         self._unicast_addr = node_cfg["unicast"]
-        self._name_for_log = node_cfg["name"]
+        self._name_for_log = light_label(node_cfg)
         self._device_type = node_cfg.get("device_type") or "unknown"
         self._capability = resolve_capability(self._device_type)
 
@@ -155,21 +157,27 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
         self._commands_in_flight = 0
         self._settled_at = 0.0
 
-        # One-shot warning for the unverified RGB path.
-        self._rgb_warned = False
-
         self._unsub_status = None
 
         mac = node_cfg["mac"]
         mac_clean = mac.replace(":", "").lower()
-        self._attr_unique_id = f"{mac_clean}_light"
+        # Every output of a Mesh Box is a light of the box's device. The first
+        # one keeps the ID it had when it was the only one, and names the model.
+        model: dict[str, str] = {}
+        element = node_cfg.get("element") or 0
+        if element:
+            self._attr_unique_id = f"{mac_clean}_light_{element}"
+            self._attr_name = node_cfg["output"]
+        else:
+            self._attr_unique_id = f"{mac_clean}_light"
+            model["model"] = _pretty_model(self._device_type)
         self._attr_device_info = DeviceInfo(
             identifiers={light_device_identifier(node_cfg)},
             connections={("mac", mac)},
             name=node_cfg["name"],
             manufacturer="Häfele",
-            model=_pretty_model(self._device_type),
             sw_version=node_cfg.get("firmware") or None,
+            **model,
         )
 
     # ------------------------------------------------------------------
@@ -394,14 +402,6 @@ class HaefeleLight(CoordinatorEntity[HaefeleCoordinator], LightEntity):
                     )
 
             elif self._capability == CAP_HS:
-                if not self._rgb_warned:
-                    _LOGGER.warning(
-                        "%s: using experimental HSL opcode (0x8277) for RGB control. "
-                        "If colour changes don't apply, please open an issue with a "
-                        "diagnostics dump — your device may use a vendor opcode.",
-                        self._name_for_log,
-                    )
-                    self._rgb_warned = True
                 set_hsl = getattr(proxy, "set_hsl", None)
                 if set_hsl is None:
                     _LOGGER.error(

@@ -28,7 +28,7 @@ from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import selector
 
 from .addressing import pick_initial_src
-from .connect_parser import parse_connect_file
+from .connect_parser import light_key, light_label, parse_connect_file
 from .const import CONF_SEQ_STORE, DOMAIN, SEQ_STORE_PER_ENTRY
 from .mesh_crypto import network_id_hex
 
@@ -189,13 +189,8 @@ class HaefeleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         assert self._reconfigure_entry is not None
 
         old_data = dict(self._reconfigure_entry.data)
-        old_nodes = {
-            (n.get("mac") or "").upper(): n for n in old_data.get("nodes", []) or []
-        }
-        new_nodes = {
-            (n.get("mac") or "").upper(): n
-            for n in self._parsed_config.get("nodes", []) or []
-        }
+        old_nodes = {light_key(n): n for n in old_data.get("nodes", []) or []}
+        new_nodes = {light_key(n): n for n in self._parsed_config.get("nodes", []) or []}
         added = sorted(k for k in new_nodes if k and k not in old_nodes)
         removed = sorted(k for k in old_nodes if k and k not in new_nodes)
         kept = sorted(k for k in new_nodes if k and k in old_nodes)
@@ -224,10 +219,10 @@ class HaefeleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 "removed_count": str(len(removed)),
                 "kept_count": str(len(kept)),
                 "added_list": ", ".join(
-                    f"{new_nodes[m].get('name') or m}" for m in added
+                    light_label(new_nodes[m]) for m in added
                 ) or "—",
                 "removed_list": ", ".join(
-                    f"{old_nodes[m].get('name') or m}" for m in removed
+                    light_label(old_nodes[m]) for m in removed
                 ) or "—",
                 "iv_index": str(self._parsed_config.get("iv_index", 0)),
             },
@@ -283,7 +278,7 @@ class HaefeleConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             )
 
         nodes = self._parsed_config.get("nodes", [])
-        node_names = ", ".join(n["name"] for n in nodes)
+        node_names = ", ".join(light_label(n) for n in nodes)
 
         return self.async_show_form(
             step_id="confirm",

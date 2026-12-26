@@ -10,7 +10,7 @@ very welcome.
   Please always attach the **Download diagnostics** JSON (keys are auto-redacted).
 - **Request features** via the [Feature request form](./.github/ISSUE_TEMPLATE/feature_request.yml).
 - **Add device support.** If you own a Häfele Connect Mesh model that
-  isn't well-supported yet (RGB, dimmer-only, LED strip, …), a PR with
+  isn't well-supported yet (relay, socket, wired sensor, …), a PR with
   a tested mapping plus a sample `.connect` node block **without its
   `deviceKey`** is
   extremely valuable — see [_Adding a new device type_](#adding-a-new-device-type).
@@ -86,6 +86,9 @@ fork / branch) and pair it against a physical mesh.
    lights, relays, controls or actuators. Start from the `skipped` list or
    the `type` / `node_type` of the node in the diagnostics. Anything that
    moves or unlocks something must stay out of the light platform.
+   A Mesh Box has one entry in `nodes` per output that is a light, all with
+   the same MAC: `element` (0 for the first) tells them apart, so never
+   assume one light per MAC.
 2. If new opcodes are needed (Light HSL Set, vendor opcodes, …), add
    helpers to `gatt.py` on `MeshProxyConnection`, with a matching
    status-decoding path in `light.py`.
